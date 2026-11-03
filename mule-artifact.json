@@ -1,0 +1,33 @@
+{
+  "name": "technologyone-finance-sync",
+  "minMuleVersion": "4.12.0",
+  "requiredProduct": "MULE_EE",
+  "configs": [
+    "common.xml",
+    "classifications.xml",
+    "jobs.xml"
+  ],
+  "supportedJavaVersions": [
+    "17"
+  ],
+  "secureProperties": [],
+  "classLoaderModelLoaderDescriptor": {
+  "id": "mule",
+    "attributes": {
+      "exportedResources": [
+        "/config.yaml",
+        "/dw/classification-rows.dwl",
+        "/dw/discovery-candidates.dwl",
+        "/dw/job-request.dwl",
+        "/dw/job-rows.dwl"
+      ]
+    }
+  },
+  "bundleDescriptorLoader": {
+    "id": "mule",
+    "attributes": {}
+  },
+  "javaSpecificationVersions": [
+    "17"
+  ]
+}

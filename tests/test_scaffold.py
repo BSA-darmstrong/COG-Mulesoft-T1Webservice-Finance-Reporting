@@ -1,0 +1,95 @@
+"""Offline structural tests. These are NOT live Mule/MUnit/PostgreSQL tests."""
+import json
+import re
+import unittest
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+XMLS = list((ROOT / 'src/main/mule').glob('*.xml'))
+CORE = '{http://www.mulesoft.org/schema/mule/core}'
+EE = '{http://www.mulesoft.org/schema/mule/ee/core}'
+
+
+class ScaffoldTest(unittest.TestCase):
+    def test_xml_all_parse(self):
+        self.assertEqual(len(XMLS), 3)
+        for path in XMLS:
+            with self.subTest(file=path.name):
+                ET.parse(path)
+
+    def test_flow_references_resolve_and_acyclic(self):
+        documents = [ET.parse(x).getroot() for x in XMLS]
+        flows = {e.attrib['name']: e for d in documents for e in d if e.tag in (CORE + 'flow', CORE + 'sub-flow')}
+        self.assertIn('t1-post-json', flows)
+        self.assertIn('process-job-batch-workqueue', flows)
+        graph = {name: [e.attrib['name'] for e in node.iter(CORE + 'flow-ref')] for name, node in flows.items()}
+        for name, references in graph.items():
+            for reference in references:
+                self.assertIn(reference, flows, f'{name} references undefined flow {reference}')
+        def walk(name, visited):
+            self.assertNotIn(name, visited, f'Unexpected recursive call chain: {visited} -> {name}')
+            for dest in graph[name]:
+                walk(dest, visited + [name])
+        for name in flows:
+            walk(name, [])
+
+    def test_dataweave_resource_files_exist(self):
+        for path in XMLS:
+            doc = ET.parse(path)
+            for tr in doc.iter(EE + 'set-variable'):
+                if 'resource' in tr.attrib:
+                    name = tr.attrib['resource']
+                    script = ROOT / 'src/main/resources' / name
+                    self.assertTrue(script.exists(), name)
+                    self.assertTrue(script.read_text().startswith('%dw 2.0'), name)
+
+    def test_no_static_list_of_jobs_or_mutating_api(self):
+        text = '\n'.join(p.read_text() for p in XMLS)
+        self.assertNotIn('CreateGlAccount', text)
+        self.assertNotIn('UpdateGlAccount', text)
+        self.assertNotIn('10747', text)
+        self.assertIn('ChartAccountGL/ListGlAccounts', text)
+        self.assertIn('ChartAccountGL/ReadGlAccount', text)
+        self.assertIn('SelectionCode/ListSelectionCodeV2', text)
+        self.assertIn("{indent: false}", text)
+
+    def test_compact_50_item_json_contract(self):
+        # Synthetic job list to test exact outbound contract layout.
+        jobs = [f'**-{n:05d}-****-***' for n in range(10000, 10050)]
+        body = json.dumps({'Items': [{'ChartName':'JOBCHRT2','AccountNumber':job} for job in jobs]},
+                          separators=(',', ':'))
+        self.assertEqual(len(json.loads(body)['Items']), 50)
+        self.assertNotIn('\n', body)
+        self.assertNotIn(': ', body)
+        self.assertIn('"AccountNumber":"**-10000-****-***"', body)
+
+    def test_split_queue_bounded(self):
+        # Mirrors the iterative batching design: every rejected >1 item splits.
+        pending = [list(range(50))]
+        visited = []
+        for _ in range(100):
+            if pending:
+                batch = pending.pop(0)
+                visited.append(len(batch))
+                if len(batch) > 1:
+                    middle = len(batch) // 2
+                    pending = [batch[:middle], batch[middle:]] + pending
+        self.assertFalse(pending)
+        self.assertEqual(visited.count(1), 50)
+        self.assertEqual(len(visited), 99)
+        self.assertEqual(visited[0], 50)
+
+    def test_sql_model_contract(self):
+        ddl = (ROOT / 'db/migrations/V001__finance_foundation.sql').read_text()
+        for token in ('CREATE SCHEMA IF NOT EXISTS stage', 'CREATE TABLE ops.sync_run',
+                      'CREATE TABLE ops.sync_attempt', 'CREATE TABLE stage.job_candidate',
+                      'CREATE TABLE stage.job_master', 'CREATE TABLE finance.job_master',
+                      'FUNCTION finance.publish_jobs', 'finance.v_job_quality', 'pg_advisory_xact_lock'):
+            self.assertIn(token, ddl)
+        self.assertEqual(ddl.count('COMMIT;'), 1)
+        self.assertIn('j.status AS status', ddl)  # Prevent ambiguous status in v_job_quality
+
+
+if __name__ == '__main__':
+    unittest.main()

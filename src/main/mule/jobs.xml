@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:db="http://www.mulesoft.org/schema/mule/db"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+      http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+      http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+      http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+      http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd">
+
+    <flow name="manual-sync-jobs" maxConcurrency="1">
+        <http:listener config-ref="admin_listener" path="/internal/sync/jobs" allowedMethods="POST">
+            <http:response statusCode="#[vars.httpStatus default 200]" />
+        </http:listener>
+        <set-variable variableName="runId" value="#[uuid()]"/>
+        <set-variable variableName="domain" value="JOB"/>
+        <flow-ref name="audit-new-run"/>
+        <try>
+            <db:select config-ref="postgres" target="prerequisite">
+                <db:sql><![CDATA[SELECT EXISTS (SELECT 1 FROM ops.sync_run
+                     WHERE domain = 'CLASSIFICATION' AND status = 'SUCCEEDED') AS ready]]></db:sql>
+            </db:select>
+            <choice>
+                <when expression="#[not vars.prerequisite[0].ready]">
+                    <raise-error type="T1:PREREQUISITE" description="Successful JBCLASS load is required before jobs"/>
+                </when>
+            </choice>
+            <flow-ref name="discover-job-candidates"/>
+            <db:select config-ref="postgres" target="candidates">
+                <db:sql><![CDATA[SELECT chart_name, job_number, account_pattern
+                   FROM stage.job_candidate WHERE run_id = CAST(:run_id AS uuid)
+                   ORDER BY chart_name, job_number]]></db:sql>
+                <db:input-parameters>#[{run_id: vars.runId}]</db:input-parameters>
+            </db:select>
+            <choice>
+                <when expression="#[isEmpty(vars.candidates)]">
+                    <raise-error type="T1:EMPTY_DISCOVERY" description="No job master patterns discovered"/>
+                </when>
+            </choice>
+            <!-- Sequential batches; source API initially measured at ~10s for 50 jobs. -->
+            <foreach collection="#[vars.candidates]" batchSize="${sync.jobBatchSize}">
+                <set-variable variableName="jobBatch" value="#[payload]"/>
+                <flow-ref name="process-job-batch-workqueue"/>
+            </foreach>
+            <db:select config-ref="postgres" target="publication">
+                <db:sql><![CDATA[SELECT finance.publish_jobs(CAST(:run_id AS uuid)) AS published]]></db:sql>
+                <db:input-parameters>#[{run_id: vars.runId}]</db:input-parameters>
+            </db:select>
+            <set-payload mimeType="application/json" value="#[write({runId: vars.runId, status: 'SUCCEEDED', domain: vars.domain, published: vars.publication[0].published}, 'application/json', {indent: false})]"/>
+            <error-handler>
+                <on-error-continue type="ANY">
+                    <set-variable variableName="safeErrorCode" value="#[error.errorType.namespace ++ ':' ++ error.errorType.identifier]"/>
+                    <flow-ref name="audit-failed-run"/>
+                    <set-variable variableName="httpStatus" value="#[502]"/>
+                    <set-payload mimeType="application/json" value="#[write({runId: vars.runId, status: 'FAILED', errorCode: vars.safeErrorCode}, 'application/json', {indent: false})]"/>
+                </on-error-continue>
+            </error-handler>
+        </try>
+    </flow>
+
+    <sub-flow name="discover-job-candidates">
+        <!-- A and I requested separately. Filtering only precise job component patterns. -->
+        <foreach collection="#[['A', 'I']]">
+            <set-variable variableName="recordStatus" value="#[payload]"/>
+            <set-variable variableName="morePages" value="#[true]"/>
+            <foreach collection="#[1 to (p('sync.maxPages') as Number)]">
+                <choice>
+                    <when expression="#[vars.morePages]">
+                        <set-variable variableName="page" value="#[payload]"/>
+                        <set-variable variableName="endpoint" value="/Api/T1/WS/v1/ChartAccountGL/ListGlAccounts"/>
+                        <set-variable variableName="requestObject" value="#[{Items: [{ChartName: p('sync.chart'), Status: vars.recordStatus, Search: '', PageNumber: vars.page, PageSize: (p('sync.pageSize') as Number)}]}]"/>
+                        <flow-ref name="t1-post-json"/>
+                        <choice>
+                            <when expression="#[sizeOf(payload.Messages default []) &gt; 0 or sizeOf(payload.Items default []) != 1 or sizeOf(payload.Items[0].Messages default []) &gt; 0]">
+                                <raise-error type="T1:SOURCE_REJECTED" description="ListGlAccounts returned source errors or invalid envelope"/>
+                            </when>
+                        </choice>
+                        <set-variable variableName="pageItems" value="#[payload.Items[0].ReadGlAccounts default []]"/>
+                        <ee:transform doc:name="Filter job-level component patterns">
+                            <ee:variables>
+                                <ee:set-variable variableName="rows" resource="dw/discovery-candidates.dwl"/>
+                            </ee:variables>
+                        </ee:transform>
+                        <choice>
+                            <when expression="#[sizeOf(vars.rows) &gt; 0]">
+                                <db:bulk-insert config-ref="postgres">
+                                    <db:bulk-input-parameters>#[vars.rows]</db:bulk-input-parameters>
+                                    <db:sql><![CDATA[INSERT INTO stage.job_candidate
+                                    (run_id, chart_name, job_number, account_pattern, status_hint)
+                                    VALUES (CAST(:run_id AS uuid), :chart_name, :job_number, :account_pattern, :status_hint)
+                                    ON CONFLICT (run_id, chart_name, job_number) DO UPDATE SET
+                                        account_pattern = EXCLUDED.account_pattern,
+                                        status_hint = CASE WHEN stage.job_candidate.status_hint = 'A' THEN 'A'
+                                                           ELSE EXCLUDED.status_hint END]]></db:sql>
+                                </db:bulk-insert>
+                            </when>
+                        </choice>
+                        <flow-ref name="audit-page-success"/>
+                        <set-variable variableName="morePages" value="#[sizeOf(vars.pageItems) == (p('sync.pageSize') as Number)]"/>
+                        <choice>
+                            <when expression="#[vars.morePages and vars.page == (p('sync.maxPages') as Number)]">
+                                <raise-error type="T1:PAGE_LIMIT" description="Job discovery pagination exceeded configured limit"/>
+                            </when>
+                        </choice>
+                    </when>
+                </choice>
+            </foreach>
+        </foreach>
+    </sub-flow>
+
+    <sub-flow name="process-job-batch-workqueue">
+        <!-- Iterative work queue; no recursive flow-ref or unbounded call stack. -->
+        <set-variable variableName="pendingBatches" value="#[[vars.jobBatch]]"/>
+        <!-- At most 2N-1 attempts for a binary split tree of N items. -->
+        <foreach collection="#[1 to ((p('sync.jobBatchSize') as Number) * 2)]">
+            <choice>
+                <when expression="#[not isEmpty(vars.pendingBatches)]">
+                    <set-variable variableName="jobBatch" value="#[vars.pendingBatches[0]]"/>
+                    <set-variable variableName="pendingBatches" value="#[vars.pendingBatches filter ((b, i) -> i &gt; 0)]"/>
+                    <set-variable variableName="sourceSucceeded" value="#[true]"/>
+                    <try>
+                        <set-variable variableName="endpoint" value="/Api/T1/WS/v1/ChartAccountGL/ReadGlAccount"/>
+                        <ee:transform doc:name="Build compact ReadGlAccount request">
+                            <ee:variables>
+                                <ee:set-variable variableName="requestObject" resource="dw/job-request.dwl"/>
+                            </ee:variables>
+                        </ee:transform>
+                        <flow-ref name="t1-post-json"/>
+                        <choice>
+                            <when expression="#[sizeOf(payload.Messages default []) &gt; 0 or sizeOf(payload.Items default []) != sizeOf(vars.jobBatch)]">
+                                <raise-error type="T1:BAD_BATCH" description="Source batch returned Messages or missing items"/>
+                            </when>
+                            <when expression="#[sizeOf((payload.Items default []) filter (r) -> sizeOf(r.Messages default []) &gt; 0) &gt; 0]">
+                                <raise-error type="T1:BAD_BATCH" description="One or more source job records contain Messages"/>
+                            </when>
+                        </choice>
+                        <set-variable variableName="sourceItems" value="#[payload.Items]"/>
+                        <ee:transform doc:name="Map job master rows">
+                            <ee:variables>
+                                <ee:set-variable variableName="rows" resource="dw/job-rows.dwl"/>
+                            </ee:variables>
+                        </ee:transform>
+                        <choice>
+                            <when expression="#[sizeOf(vars.rows) != sizeOf(vars.jobBatch) or sizeOf(vars.rows filter (r) -> r.job_number == null or r.job_number == '' or r.description == '' or !(r.status == 'A' or r.status == 'I')) &gt; 0]">
+                                <raise-error type="T1:INVALID_JOB" description="Job mapping rejected a malformed source record"/>
+                            </when>
+                        </choice>
+                        <error-handler>
+                            <on-error-continue type="ANY">
+                                <choice>
+                                    <!-- Split only source data errors/400; no split of auth, throttling, DB or 5xx failures. -->
+                                    <when expression="#[sizeOf(vars.jobBatch) &gt; 1 and error.errorType.namespace == 'T1' and (error.errorType.identifier == 'BAD_REQUEST' or error.errorType.identifier == 'BAD_BATCH' or error.errorType.identifier == 'INVALID_JOB')]">
+                                        <db:insert config-ref="postgres">
+                                            <db:sql><![CDATA[INSERT INTO ops.sync_attempt
+                                               (run_id, endpoint, scope, requested_size, received_size, outcome)
+                                               VALUES (CAST(:run_id AS uuid), :endpoint, 'SPLIT', :requested, 0, 'RETRY_SPLIT')]]></db:sql>
+                                            <db:input-parameters>#[{run_id: vars.runId, endpoint: vars.endpoint, requested: sizeOf(vars.jobBatch)}]</db:input-parameters>
+                                        </db:insert>
+                                        <ee:transform doc:name="Halve rejected batch">
+                                            <ee:variables>
+                                                <ee:set-variable variableName="halves"><![CDATA[%dw 2.0
+output application/java
+var n = sizeOf(vars.jobBatch)
+var mid = floor(n / 2)
+---
+[vars.jobBatch[0 to (mid - 1)], vars.jobBatch[mid to (n - 1)]]]]></ee:set-variable>
+                                            </ee:variables>
+                                        </ee:transform>
+                                        <set-variable variableName="pendingBatches" value="#[vars.halves ++ vars.pendingBatches]"/>
+                                        <set-variable variableName="sourceSucceeded" value="#[false]"/>
+                                    </when>
+                                    <otherwise>
+                                        <raise-error type="T1:UNRESOLVED_BATCH" description="Source call failed after bounded attempts"/>
+                                    </otherwise>
+                                </choice>
+                            </on-error-continue>
+                        </error-handler>
+                    </try>
+                    <choice>
+                        <when expression="#[vars.sourceSucceeded]">
+                            <!-- Stage before audit. Incomplete staging never publishes. -->
+                            <db:bulk-insert config-ref="postgres">
+                                <db:bulk-input-parameters>#[vars.rows]</db:bulk-input-parameters>
+                                <db:sql><![CDATA[INSERT INTO stage.job_master
+                                    (run_id, chart_name, job_number, account_pattern, description,
+                                     short_description, status, classification_code, selection_code2, selection_code3)
+                                    VALUES (CAST(:run_id AS uuid), :chart_name, :job_number, :account_pattern, :description,
+                                            :short_description, :status, :classification_code, :selection_code2, :selection_code3)
+                                    ON CONFLICT (run_id, chart_name, job_number) DO UPDATE SET
+                                     description = EXCLUDED.description, short_description = EXCLUDED.short_description,
+                                     status = EXCLUDED.status, classification_code = EXCLUDED.classification_code,
+                                     selection_code2 = EXCLUDED.selection_code2, selection_code3 = EXCLUDED.selection_code3]]></db:sql>
+                            </db:bulk-insert>
+                            <db:insert config-ref="postgres">
+                                <db:sql><![CDATA[INSERT INTO ops.sync_attempt
+                                   (run_id, endpoint, scope, requested_size, received_size, outcome)
+                                   VALUES (CAST(:run_id AS uuid), :endpoint, 'READ', :requested, :received, 'OK')]]></db:sql>
+                                <db:input-parameters>#[{run_id: vars.runId, endpoint: vars.endpoint, requested: sizeOf(vars.jobBatch), received: sizeOf(vars.rows)}]</db:input-parameters>
+                            </db:insert>
+                        </when>
+                    </choice>
+                </when>
+            </choice>
+        </foreach>
+        <choice>
+            <when expression="#[not isEmpty(vars.pendingBatches)]">
+                <raise-error type="T1:ATTEMPT_LIMIT" description="Work queue was not exhausted in configured bound"/>
+            </when>
+        </choice>
+    </sub-flow>
+</mule>

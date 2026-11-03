@@ -1,0 +1,24 @@
+# Never check in local service credentials or runtime logs
+.env
+*.env
+*.secret
+*.jks
+*.p12
+*.key
+*.log
+target/
+.mule/
+.m2-repository/
+.metadata/
+.classpath
+.project
+.settings/
+
+# Locally exported API catalogues: review/sanitise before publishing
+technologyone-openapi-*.json
+
+.vscode/settings.json
+
+.tooling-project
+.github/modernize/
+tmp/

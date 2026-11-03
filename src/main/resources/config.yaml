@@ -1,0 +1,26 @@
+# Development configuration ONLY. Supply the UPPERCASE values as JVM/Runtime Manager
+# properties, NOT in source control. See README.md. No secrets belong in this file.
+t1:
+  host: "${T1_HOST}"
+  port: "443"
+  basePath: "${T1_BASE_PATH}"
+  username: "${T1_SERVICE_USERNAME}"
+  password: "${T1_SERVICE_PASSWORD}"
+  timeoutMs: "60000"
+pg:
+  host: "${PG_HOST}"
+  port: "5432"
+  database: "${PG_DATABASE}"
+  user: "${PG_WRITER_USERNAME}"
+  password: "${PG_WRITER_PASSWORD}"
+admin:
+  host: "127.0.0.1"
+  port: "8081"
+sync:
+  chart: "JOBCHRT2"
+  selectionType: "JBCLASS"
+  pageSize: "100"
+  maxPages: "300"
+  jobBatchSize: "50"
+  maxRetries: "2"
+  retryDelayMs: "2500"

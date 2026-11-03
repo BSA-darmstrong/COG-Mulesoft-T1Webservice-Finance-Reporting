@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:db="http://www.mulesoft.org/schema/mule/db"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+      http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+      http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+      http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+      http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd">
+
+    <flow name="manual-sync-classifications" maxConcurrency="1">
+        <http:listener config-ref="admin_listener" path="/internal/sync/classifications" allowedMethods="POST">
+            <http:response statusCode="#[vars.httpStatus default 200]" />
+        </http:listener>
+        <set-variable variableName="runId" value="#[uuid()]"/>
+        <set-variable variableName="domain" value="CLASSIFICATION"/>
+        <flow-ref name="audit-new-run"/>
+        <try>
+            <flow-ref name="sync-classification-pages"/>
+            <db:select config-ref="postgres" target="publication">
+                <db:sql><![CDATA[SELECT finance.publish_classifications(CAST(:run_id AS uuid)) AS published]]></db:sql>
+                <db:input-parameters>#[{run_id: vars.runId}]</db:input-parameters>
+            </db:select>
+            <set-payload mimeType="application/json" value="#[write({runId: vars.runId, status: 'SUCCEEDED', domain: vars.domain, published: vars.publication[0].published}, 'application/json', {indent: false})]"/>
+            <error-handler>
+                <on-error-continue type="ANY">
+                    <set-variable variableName="safeErrorCode" value="#[error.errorType.namespace ++ ':' ++ error.errorType.identifier]"/>
+                    <flow-ref name="audit-failed-run"/>
+                    <set-variable variableName="httpStatus" value="#[502]"/>
+                    <set-payload mimeType="application/json" value="#[write({runId: vars.runId, status: 'FAILED', errorCode: vars.safeErrorCode}, 'application/json', {indent: false})]"/>
+                </on-error-continue>
+            </error-handler>
+        </try>
+    </flow>
+
+    <sub-flow name="sync-classification-pages">
+        <foreach collection="#[['A', 'I']]">
+            <set-variable variableName="recordStatus" value="#[payload]"/>
+            <set-variable variableName="morePages" value="#[true]"/>
+            <foreach collection="#[1 to (p('sync.maxPages') as Number)]">
+                <choice>
+                    <when expression="#[vars.morePages]">
+                        <set-variable variableName="page" value="#[payload]"/>
+                        <set-variable variableName="endpoint" value="/Api/T1/WS/v1/SelectionCode/ListSelectionCodeV2"/>
+                        <set-variable variableName="requestObject" value="#[{Items: [{SelectionType: p('sync.selectionType'), Status: vars.recordStatus, Search: '', PageNumber: vars.page, PageSize: (p('sync.pageSize') as Number)}]}]"/>
+                        <flow-ref name="t1-post-json"/>
+                        <choice>
+                            <when expression="#[sizeOf(payload.Messages default []) &gt; 0 or sizeOf(payload.Items default []) != 1 or sizeOf(payload.Items[0].Messages default []) &gt; 0]">
+                                <raise-error type="T1:SOURCE_REJECTED" description="SelectionCode response contained source errors or invalid envelope"/>
+                            </when>
+                        </choice>
+                        <set-variable variableName="pageItems" value="#[payload.Items[0].ReadSelectionCodes default []]"/>
+                        <ee:transform doc:name="Map JBCLASS rows">
+                            <ee:variables>
+                                <ee:set-variable variableName="rows" resource="dw/classification-rows.dwl"/>
+                            </ee:variables>
+                        </ee:transform>
+                        <choice>
+                            <when expression="#[sizeOf(vars.rows) &gt; 0]">
+                                <db:bulk-insert config-ref="postgres">
+                                    <db:bulk-input-parameters>#[vars.rows]</db:bulk-input-parameters>
+                                    <db:sql><![CDATA[INSERT INTO stage.classification
+                                        (run_id, selection_type, selection_code, status, description, full_description)
+                                        VALUES (CAST(:run_id AS uuid), :selection_type, :selection_code, :status, :description, :full_description)
+                                        ON CONFLICT (run_id, selection_type, selection_code) DO UPDATE SET
+                                            status = EXCLUDED.status,
+                                            description = EXCLUDED.description,
+                                            full_description = EXCLUDED.full_description]]></db:sql>
+                                </db:bulk-insert>
+                            </when>
+                        </choice>
+                        <flow-ref name="audit-page-success"/>
+                        <set-variable variableName="morePages" value="#[sizeOf(vars.pageItems) == (p('sync.pageSize') as Number)]"/>
+                        <choice>
+                            <when expression="#[vars.morePages and vars.page == (p('sync.maxPages') as Number)]">
+                                <raise-error type="T1:PAGE_LIMIT" description="Classification pagination exceeded configured limit"/>
+                            </when>
+                        </choice>
+                    </when>
+                </choice>
+            </foreach>
+        </foreach>
+    </sub-flow>
+</mule>

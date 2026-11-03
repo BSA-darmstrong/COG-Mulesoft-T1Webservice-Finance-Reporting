@@ -1,0 +1,151 @@
+# TechnologyOne Finance Sync — Mule 4 / PostgreSQL
+
+**Release:** Phase 1 implementation scaffold (2026-10-29). This is a real Mule
+source project, database migrations and test plan, **not a built/deployed Mule
+application**. No TechnologyOne calls or PostgreSQL migrations were executed in
+this environment.
+
+## What this first increment implements
+
+- Manual loopback trigger for JBCLASS code sync and job master sync.
+- Read-only T1 source adapter (`t1-post-json`) with **compact DataWeave JSON**,
+  60-second timeout, HTTP BasicAuth placeholder, and bounded technical retries.
+- `ListSelectionCodeV2` active/inactive pagination and idempotent database staging.
+- `ListGlAccounts` active/inactive pagination to discover **job candidates**.
+- `ReadGlAccount` compact 50-item POSTs and **iterative** reduction to smaller
+  batches (50 → 25 → 12/13 → ... → 1) on parse/data errors.
+- PostgreSQL staging, run/attempt audit, count/completeness gates, SQL
+  upsert functions, and finance Power BI views. A broken source run cannot
+  publish incomplete curated data.
+- Design-only ledger, period-balance, and commitment tables for phase 2.
+
+## Source details
+
+The three existing TechnologyOne endpoints, response fields, source confidence,
+mask and test results are in `docs/source_contract.md`. No API rediscovery or
+new T1 services are required. The project has **NOT** been validated against the
+raw 192-file OpenAPI ZIP in Studio because that Library ZIP could not be
+materialized here; live response examples and project discovery notes were used.
+
+For the Windows 11 local demonstration, follow `docs/local_postgres_setup.md`
+(PostgreSQL 18.6 and two separate login roles).
+
+## 1. Database provisioning
+
+Use an approved PostgreSQL database / account. A DBA should run in order:
+
+```bash
+psql -X -v ON_ERROR_STOP=1 -h YOUR_PG_HOST -U YOUR_DBA_USER -d YOUR_DB \
+  -f db/migrations/V001__finance_foundation.sql
+psql -X -v ON_ERROR_STOP=1 -h YOUR_PG_HOST -U YOUR_DBA_USER -d YOUR_DB \
+  -f db/migrations/V002__future_ledger_grain.sql
+```
+
+Run `db/grants_example.sql` **only after** creating the separately managed
+roles `t1_mule_writer` and `finance_powerbi_reader`. Do not run DB migrations
+from Mule on startup. Migrations should be tracked in your team's release
+process (Flyway/Liquibase is a future improvement).
+
+## 2. Import into Anypoint Studio
+
+Use **File → Import → Maven → Existing Maven Projects** and select the
+unzipped root directory. Target Mule runtime 4.12 / Java 17 (adjust versions
+in `pom.xml` and `mule-artifact.json` as required by your provisioned runtime).
+Verify connectors and classloader before deployment; no Maven tooling or
+Mule runtime were available in the generation environment to compile it.
+
+Maven dependencies: HTTP Connector 1.12.0, DB Connector 1.16.6,
+PostgreSQL JDBC 42.7.14, Mule Maven plugin 4.10.3. These are version-pinned
+for reproducibility but can be aligned with your platform's approved BOM.
+
+## 3. Runtime properties (never commit secrets)
+
+`config.yaml` reads the following externally supplied properties:
+
+| Property | Meaning |
+|---|---|
+| `T1_HOST` | Hostname **only**, e.g. `t1.example.internal` (no protocol/path) |
+| `T1_BASE_PATH` | CiAnywhere prefix before `/Api/T1/WS/v1/...`, typically `/T1Prod/CiAnywhere/Web/T1PROD` |
+| `T1_SERVICE_USERNAME`, `T1_SERVICE_PASSWORD` | Supported unattended T1 account (to be confirmed) |
+| `PG_HOST`, `PG_DATABASE`, `PG_WRITER_USERNAME`, `PG_WRITER_PASSWORD` | PostgreSQL writer connection |
+
+Configured in `config.yaml`: `sync.jobBatchSize=50`,
+`sync.pageSize=100`, `sync.maxPages=300`,
+`sync.maxRetries=2`, `sync.retryDelayMs=2500`,
+`t1.timeoutMs=60000`. Set higher batch sizes **only** after live measurement.
+
+**Do not use the Power BI POC session cookie.** BasicAuth is present in the
+OpenAPI security scheme but its usability with an unattended City service
+account has not been verified. Test that before deploying. Secure credentials
+using approved Runtime Manager encrypted properties / secret management and
+approved TLS; the sample does not itself configure PG TLS certificate
+validation or enterprise observability policies.
+
+## 4. Run the first integration test
+
+On the host running Mule, after schema install, successful database connection,
+and approved source authentication:
+
+```powershell
+Invoke-RestMethod -Method Get  -Uri 'http://127.0.0.1:8081/internal/health'
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8081/internal/sync/classifications'
+Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8081/internal/sync/jobs'
+```
+
+An HTTP response includes `runId`, `status`, `domain` and published count, or
+an error category. This is a long-running **synchronous** admin trigger for
+initial testing; schedule/background trigger and run-status REST endpoints
+should be added after validating source performance and authentication.
+
+The admin listener binds to `127.0.0.1` intentionally. Do not change it to
+`0.0.0.0` in production without proper internal routing, access enforcement,
+rate limiting and API Manager/security controls. Likewise, CloudHub 2.0
+private-space deployment needs verified routing to the on-prem TechnologyOne
+instance and PostgreSQL host.
+
+## 5. SQL checks and next steps
+
+```sql
+SELECT count(*) FROM finance.classification
+ WHERE selection_type='JBCLASS' AND status='A'; -- expected 177 as at 2026-10-29
+
+SELECT job_number, job_description, classification_code, classification_description
+FROM finance.v_job WHERE job_number='10747'; -- DRPAC Mural, C016
+
+SELECT * FROM finance.v_job_quality WHERE classification_quality <> 'OK';
+
+SELECT run_id, domain, status, records_published, error_code
+FROM ops.sync_run ORDER BY started_at DESC LIMIT 20;
+```
+
+1. Verify `JBCLASS` complete, including inactive codes.
+2. Validate the **full job-master candidate catalogue**, including jobs with
+   no ledger accounts; `ListGlAccounts` full-catalogue completeness is still
+   unproven. Do not mark missing jobs inactive on absence.
+3. Test client errors (WEBSVC0020), bad records and rollback/partial staging
+   with a development/mock source (see `docs/acceptance_tests.md`).
+4. Confirm PostgreSQL role permissions, TLS, alerting and operational
+   monitoring. Adjust `ops.sync_policy` floors to the reconciled baseline.
+5. Add scheduled triggering with an asynchronous run coordinator and expand
+   to active/inactive ledger account and period-balance extraction.
+
+## Failure policy
+
+- HTTP 400 and invalid source records are split into smaller job batches. A
+  bad singleton aborts the run. HTTP 401/403, 429 and exhausted 5xx retries
+  abort without splitting; there is no silent omission.
+- Sync runs are `RUNNING`, `SUCCEEDED`, `FAILED`, or `PARTIAL` (if staging
+  exists); only `SUCCEEDED` executes publication.
+- Each source page, successful job batch and split decision has an audit row.
+  Transport retries inside `until-successful` are logged by the Mule runtime
+  but are not yet separate database audit rows.
+- Historical per-run staging is retained. Define a retention/archiving policy
+  with Governance before production volumes are enabled.
+
+## Contents
+
+`src/main/mule` — source adapter and job/classification flows.
+`src/main/resources/dw` — isolated DataWeave mappings.
+`db/migrations` — curated, staging, audit and future ledger schema.
+`docs` — source contract, architecture and test protocol.
+`tests` — offline structural and fixture tests (not MUnit integration tests).

@@ -1,0 +1,246 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:db="http://www.mulesoft.org/schema/mule/db"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+      http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+      http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+      http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+      http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd">
+
+    <configuration-properties file="config.yaml"/>
+
+    <!-- Bind only to the loopback interface; do NOT expose this trigger on a public network. -->
+    <http:listener-config name="admin_listener">
+        <http:listener-connection host="${admin.host}" port="${admin.port}"/>
+    </http:listener-config>
+    <http:request-config name="t1_http">
+        <http:request-connection protocol="HTTPS" host="${t1.host}" port="${t1.port}">
+            <!-- BasicAuth is documented in the OpenAPI pack; test service-account access before rollout. -->
+            <http:authentication>
+                <http:basic-authentication username="${t1.username}" password="${t1.password}"/>
+            </http:authentication>
+        </http:request-connection>
+    </http:request-config>
+    <http:request-config name="t1_session_http"
+                         enableCookies="false"
+                         followRedirects="false"
+                         doc:name="T1 Session Requester"
+                         doc:description="Calls TechnologyOne with a caller-supplied browser session without retaining cookies">
+        <http:request-connection protocol="HTTPS" host="${t1.host}" port="${t1.port}"/>
+    </http:request-config>
+    <db:config name="postgres">
+        <db:generic-connection url="jdbc:postgresql://${pg.host}:${pg.port}/${pg.database}"
+                               driverClassName="org.postgresql.Driver"
+                               user="${pg.user}" password="${pg.password}"/>
+    </db:config>
+
+    <!-- Shared source adapter: always create a compact JSON string BEFORE POSTing. -->
+    <sub-flow name="t1-post-json">
+        <set-variable variableName="requestBody"
+                      value="#[write(vars.requestObject, 'application/json', {indent: false})]"/>
+        <until-successful maxRetries="${sync.maxRetries}" millisBetweenRetries="${sync.retryDelayMs}">
+            <http:request config-ref="t1_http" method="POST"
+                          path="#[p('t1.basePath') ++ vars.endpoint]"
+                          responseTimeout="${t1.timeoutMs}">
+                <http:body>#[vars.requestBody]</http:body>
+                <http:headers>#[{'Content-Type': 'application/json', 'Accept': 'application/json'}]</http:headers>
+                <!-- Keep known client errors outside until-successful so they are not retried. -->
+                <http:response-validator>
+                    <http:success-status-code-validator values="200..299,400,401,403,429"/>
+                </http:response-validator>
+            </http:request>
+        </until-successful>
+        <choice>
+            <when expression="#[attributes.statusCode == 401 or attributes.statusCode == 403]">
+                <raise-error type="T1:AUTH_FAILURE" description="Service account authentication/authorisation rejected"/>
+            </when>
+            <when expression="#[attributes.statusCode == 429]">
+                <raise-error type="T1:RATE_LIMIT" description="Source rate limit returned; retry at a later run"/>
+            </when>
+            <when expression="#[attributes.statusCode == 400]">
+                <raise-error type="T1:BAD_REQUEST" description="Source rejected request document"/>
+            </when>
+        </choice>
+        <ee:transform doc:name="Parse T1 JSON">
+            <ee:message>
+                <ee:set-payload><![CDATA[%dw 2.0
+output application/java
+---
+if (payload is Object) payload else read(payload as String, "application/json")]]></ee:set-payload>
+            </ee:message>
+        </ee:transform>
+    </sub-flow>
+
+    <sub-flow name="audit-new-run">
+        <db:insert config-ref="postgres">
+            <db:sql><![CDATA[INSERT INTO ops.sync_run (run_id, domain, status, started_at)
+                            VALUES (CAST(:run_id AS uuid), :domain, 'RUNNING', clock_timestamp())]]></db:sql>
+            <db:input-parameters>#[{run_id: vars.runId, domain: vars.domain}]</db:input-parameters>
+        </db:insert>
+    </sub-flow>
+
+    <sub-flow name="audit-failed-run">
+        <!-- Deliberately DO NOT log HTTP request/response bodies or error.description; credentials may leak. -->
+        <db:update config-ref="postgres">
+            <db:sql><![CDATA[UPDATE ops.sync_run SET status = CASE WHEN EXISTS
+                                 (SELECT 1 FROM stage.classification WHERE run_id = CAST(:run_id AS uuid))
+                                 OR EXISTS (SELECT 1 FROM stage.job_candidate WHERE run_id = CAST(:run_id AS uuid))
+                                 OR EXISTS (SELECT 1 FROM stage.job_master WHERE run_id = CAST(:run_id AS uuid))
+                                 THEN 'PARTIAL' ELSE 'FAILED' END,
+                             finished_at = clock_timestamp(), error_code = :code WHERE run_id = CAST(:run_id AS uuid) AND status = 'RUNNING']]></db:sql>
+            <db:input-parameters>#[{run_id: vars.runId, code: vars.safeErrorCode}]</db:input-parameters>
+        </db:update>
+    </sub-flow>
+
+    <sub-flow name="audit-page-success">
+        <db:insert config-ref="postgres">
+            <db:sql><![CDATA[INSERT INTO ops.sync_attempt
+              (run_id, endpoint, scope, requested_size, received_size, outcome)
+              VALUES (CAST(:run_id AS uuid), :endpoint, :scope, :requested, :received, 'OK')]]></db:sql>
+            <db:input-parameters>#[{run_id: vars.runId, endpoint: vars.endpoint,
+             scope: vars.recordStatus ++ ':page:' ++ (vars.page as String),
+             requested: (p('sync.pageSize') as Number), received: sizeOf(vars.pageItems)}]</db:input-parameters>
+        </db:insert>
+    </sub-flow>
+
+    <!-- Local connectivity check for the PostgreSQL writer. Does not contact T1. -->
+    <flow name="manual-health">
+        <http:listener config-ref="admin_listener" path="/internal/health" allowedMethods="GET">
+            <http:response statusCode="#[vars.httpStatus default 200]"/>
+        </http:listener>
+        <try>
+            <db:select config-ref="postgres">
+                <db:sql>SELECT 1 AS db_ready</db:sql>
+            </db:select>
+            <set-payload mimeType="application/json" value="#[write({status: 'UP', database: 'REACHABLE'}, 'application/json')]"/>
+            <error-handler>
+                <on-error-continue type="ANY">
+                    <set-variable variableName="httpStatus" value="#[503]"/>
+                    <set-payload mimeType="application/json" value="#[write({status: 'DOWN', database: 'UNAVAILABLE'}, 'application/json')]"/>
+                </on-error-continue>
+            </error-handler>
+        </try>
+    </flow>
+
+    <flow name="test-t1-browser-session"
+          doc:name="Test T1 Browser Session"
+          doc:description="Tests one read-only JBCLASS request using a temporary CiAnywhere session cookie">
+        <http:listener config-ref="admin_listener"
+                       path="/internal/test/t1-session"
+                       allowedMethods="POST"
+                       doc:name="POST /internal/test/t1-session"
+                       doc:description="Accepts a session test request only through the loopback-bound admin listener">
+            <http:response statusCode="#[vars.httpStatus default 200]"/>
+            <http:error-response statusCode="#[vars.httpStatus default 500]"/>
+        </http:listener>
+        <set-variable variableName="t1Session"
+                      value="#[attributes.headers.'x-t1-session' default '']"
+                      doc:name="Capture temporary session"
+                      doc:description="Keeps the supplied session only in this synchronous Mule event"/>
+        <choice doc:name="Session supplied?"
+                doc:description="Calls TechnologyOne only when the temporary session header is present">
+            <when expression="#[isBlank(vars.t1Session)]"
+                  doc:name="Missing session"
+                  doc:description="Returns a minimal bad-request result when the session header is absent">
+                <remove-variable variableName="t1Session"
+                                 doc:name="Discard session variable"
+                                 doc:description="Removes the temporary session variable before returning"/>
+                <set-variable variableName="httpStatus"
+                              value="#[400]"
+                              doc:name="Set bad request status"
+                              doc:description="Sets HTTP 400 for a missing session header"/>
+                <set-payload mimeType="application/json"
+                             value="#[write({httpStatus: 400, authenticated: false}, 'application/json', {indent: false})]"
+                             doc:name="Return missing-session result"
+                             doc:description="Returns only status and authentication failure"/>
+            </when>
+            <otherwise doc:name="Test session"
+                       doc:description="Submits one minimal read-only classification request with the supplied cookie">
+                <set-variable variableName="requestBody"
+                              value="#[{Items: [{SelectionType: 'JBCLASS', Status: 'A', Search: '', PageNumber: 1, PageSize: 100}]}]"
+                              doc:name="Build minimal JBCLASS request"
+                              doc:description="Creates the Postman-tested JBCLASS request shape with a 100-record page size"/>
+
+                <http:request config-ref="t1_session_http"
+                            method="POST"
+                            requestStreamingMode="NEVER"
+                            path="#[p('t1.basePath') ++ '/Api/T1/WS/v1/SelectionCode/ListSelectionCodeV2']"
+                            responseTimeout="${t1.timeoutMs}"
+                            outputMimeType="application/json">
+                    <http:body>#[write(vars.requestBody, 'application/json', {indent: false}) as Binary {encoding: 'UTF-8'}]</http:body>
+                    <http:headers>#[{'Content-Type': 'application/json', 'Accept': 'application/json', 'Cookie': vars.t1Session}]</http:headers>
+                    <http:response-validator>
+                        <http:success-status-code-validator values="200..599"/>
+                    </http:response-validator>
+                </http:request>
+
+                <set-variable variableName="t1Status"
+                              value="#[attributes.statusCode]"
+                              doc:name="Capture T1 status"
+                              doc:description="Captures the TechnologyOne HTTP status for the minimal response"/>
+                <set-variable variableName="httpStatus"
+                              value="#[vars.t1Status]"
+                              doc:name="Set response status"
+                              doc:description="Returns the TechnologyOne HTTP status to the local caller"/>
+                <remove-variable variableName="t1Session"
+                                 doc:name="Discard session variable"
+                                 doc:description="Removes the temporary session immediately after the outbound call"/>
+                <ee:transform doc:name="Build minimal session result"
+                              doc:description="Returns status, authentication outcome and record count only">
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json
+var status = vars.t1Status as Number
+var succeeded = status >= 200 and status <= 299
+var responseBody =
+    if (succeeded)
+        if (payload is Object) payload else read(payload as String, "application/json")
+    else
+        {}
+---
+{
+    httpStatus: status,
+    authenticated:
+        if (succeeded) true
+        else if (status == 401 or status == 403) false
+        else null
+}
+++ (if (succeeded)
+        {recordCount: sizeOf(responseBody.Items[0].ReadSelectionCodes default [])}
+    else
+        {failureType: "UPSTREAM_HTTP"})]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </otherwise>
+        </choice>
+        <error-handler>
+            <on-error-continue type="ANY"
+                               doc:name="Return safe session-test failure"
+                               doc:description="Classifies transport and internal failures without exposing sensitive error details">
+                <remove-variable variableName="t1Session"
+                                 doc:name="Discard session variable"
+                                 doc:description="Removes the temporary session if the outbound request fails"/>
+                <set-variable variableName="safeErrorType"
+                              value="#[error.errorType.namespace ++ ':' ++ error.errorType.identifier]"
+                              doc:name="Capture safe error type"
+                              doc:description="Captures only the Mule error type, excluding messages and request data"/>
+                <set-variable variableName="failureType"
+                              value="#[if (error.errorType.namespace == 'HTTP' and (['CONNECTIVITY', 'TIMEOUT', 'SECURITY', 'CLIENT_SECURITY'] contains error.errorType.identifier)) 'CONNECTION' else 'INTERNAL']"
+                              doc:name="Classify failure"
+                              doc:description="Distinguishes outbound connection failures from internal Mule failures"/>
+                <set-variable variableName="httpStatus"
+                              value="#[if (vars.safeErrorType == 'HTTP:TIMEOUT') 504 else if (vars.failureType == 'CONNECTION') 502 else 500]"
+                              doc:name="Set diagnostic status"
+                              doc:description="Uses 502 or 504 for transport failures and 500 for internal failures"/>
+                <set-payload mimeType="application/json"
+                             value="#[write({httpStatus: vars.httpStatus, authenticated: null, failureType: vars.failureType, errorType: vars.safeErrorType}, 'application/json', {indent: false})]"
+                             doc:name="Return safe failure result"
+                             doc:description="Returns only safe status and Mule error classification fields"/>
+            </on-error-continue>
+        </error-handler>
+    </flow>
+</mule>
