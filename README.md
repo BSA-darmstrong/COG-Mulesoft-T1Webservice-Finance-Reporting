@@ -9,7 +9,7 @@ this environment.
 
 - Manual loopback trigger for JBCLASS code sync and job master sync.
 - Read-only T1 source adapter (`t1-post-json`) with **compact DataWeave JSON**,
-  60-second timeout, HTTP BasicAuth placeholder, and bounded technical retries.
+  60-second timeout, per-request browser session cookie (development only), and bounded technical retries.
 - `ListSelectionCodeV2` active/inactive pagination and idempotent database staging.
 - `ListGlAccounts` active/inactive pagination to discover **job candidates**.
 - `ReadGlAccount` compact 50-item POSTs and **iterative** reduction to smaller
@@ -66,20 +66,27 @@ for reproducibility but can be aligned with your platform's approved BOM.
 |---|---|
 | `T1_HOST` | Hostname **only**, e.g. `t1.example.internal` (no protocol/path) |
 | `T1_BASE_PATH` | CiAnywhere prefix before `/Api/T1/WS/v1/...`, typically `/T1Prod/CiAnywhere/Web/T1PROD` |
-| `T1_SERVICE_USERNAME`, `T1_SERVICE_PASSWORD` | Supported unattended T1 account (to be confirmed) |
-| `PG_HOST`, `PG_DATABASE`, `PG_WRITER_USERNAME`, `PG_WRITER_PASSWORD` | PostgreSQL writer connection |
+| `x-t1-session` request header | Temporary TechnologyOne Cookie header for an authorised manual sync request; never store or log it |
+| `PG_HOST`, `PG_PORT`, `PG_DATABASE`, `PG_WRITER_USERNAME`, `PG_WRITER_PASSWORD` | PostgreSQL writer connection |
 
 Configured in `config.yaml`: `sync.jobBatchSize=50`,
 `sync.pageSize=100`, `sync.maxPages=300`,
 `sync.maxRetries=2`, `sync.retryDelayMs=2500`,
 `t1.timeoutMs=60000`. Set higher batch sizes **only** after live measurement.
 
-**Do not use the Power BI POC session cookie.** BasicAuth is present in the
-OpenAPI security scheme but its usability with an unattended City service
-account has not been verified. Test that before deploying. Secure credentials
-using approved Runtime Manager encrypted properties / secret management and
-approved TLS; the sample does not itself configure PG TLS certificate
-validation or enterprise observability policies.
+For authorised **local development only**, the manual synchronisation endpoints accept the caller's
+short-lived TechnologyOne browser session in `x-t1-session`. Pass the exact
+`Cookie` header value from an active session. Keep it out of Git, saved Postman
+collections, shell history, logs, and the database. The endpoint binds to
+`127.0.0.1`; do not expose it or schedule unattended runs using a personal cookie.
+A missing session returns HTTP 400 without starting a sync run; an expired or
+unauthorised session (401/403) fails the run without publication.
+
+For production, provision an approved non-personal authentication method (for example,
+OAuth 2.0 if supported by the required TechnologyOne APIs), secure the credentials
+through an approved secrets facility, and require verified TLS for PostgreSQL.
+The development database currently has no PostgreSQL TLS configuration and is
+not approved by this project for transmitting sensitive financial data.
 
 ## 4. Run the first integration test
 
@@ -87,9 +94,11 @@ On the host running Mule, after schema install, successful database connection,
 and approved source authentication:
 
 ```powershell
-Invoke-RestMethod -Method Get  -Uri 'http://127.0.0.1:8081/internal/health'
-Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8081/internal/sync/classifications'
-Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8081/internal/sync/jobs'
+Invoke-RestMethod -Method Get -Uri 'http://127.0.0.1:8081/internal/health'
+# In Postman, POST to /internal/sync/classifications with x-t1-session containing
+# the Cookie header from your authenticated TechnologyOne browser session.
+# After verifying classification sync, POST to /internal/sync/jobs likewise.
+# Do not paste the cookie into commands, scripts, chat, or saved collections.
 ```
 
 An HTTP response includes `runId`, `status`, `domain` and published count, or

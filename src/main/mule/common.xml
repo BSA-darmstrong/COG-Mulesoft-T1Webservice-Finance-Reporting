@@ -37,23 +37,36 @@
 
     <!-- Shared source adapter: always create a compact JSON string BEFORE POSTing. -->
     <sub-flow name="t1-post-json">
+        <choice>
+            <when expression="#[isBlank(vars.t1Session default '')]">
+                <raise-error type="T1:SESSION_REQUIRED" description="Temporary TechnologyOne session missing"/>
+            </when>
+        </choice>
         <set-variable variableName="requestBody"
                       value="#[write(vars.requestObject, 'application/json', {indent: false})]"/>
         <until-successful maxRetries="${sync.maxRetries}" millisBetweenRetries="${sync.retryDelayMs}">
-            <http:request config-ref="t1_http" method="POST"
-                          path="#[p('t1.basePath') ++ vars.endpoint]"
-                          responseTimeout="${t1.timeoutMs}">
-                <http:body>#[vars.requestBody]</http:body>
-                <http:headers>#[{'Content-Type': 'application/json', 'Accept': 'application/json'}]</http:headers>
-                <!-- Keep known client errors outside until-successful so they are not retried. -->
+
+            <http:request config-ref="t1_session_http"
+                        method="POST"
+                        requestStreamingMode="NEVER"
+                        path="#[p('t1.basePath') ++ vars.endpoint]"
+                        responseTimeout="${t1.timeoutMs}"
+                        outputMimeType="application/json">
+                <http:body>#[vars.requestBody as Binary {encoding: 'UTF-8'}]</http:body>
+                <http:headers>#[{
+                    'Content-Type': 'application/json',
+                    'Accept': 'application/json',
+                    'Cookie': vars.t1Session
+                }]</http:headers>
                 <http:response-validator>
                     <http:success-status-code-validator values="200..299,400,401,403,429"/>
                 </http:response-validator>
             </http:request>
+
         </until-successful>
         <choice>
             <when expression="#[attributes.statusCode == 401 or attributes.statusCode == 403]">
-                <raise-error type="T1:AUTH_FAILURE" description="Service account authentication/authorisation rejected"/>
+                <raise-error type="T1:AUTH_FAILURE" description="Temporary session authentication/authorisation rejected"/>
             </when>
             <when expression="#[attributes.statusCode == 429]">
                 <raise-error type="T1:RATE_LIMIT" description="Source rate limit returned; retry at a later run"/>

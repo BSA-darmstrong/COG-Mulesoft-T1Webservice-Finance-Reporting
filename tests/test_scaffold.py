@@ -54,6 +54,31 @@ class ScaffoldTest(unittest.TestCase):
         self.assertIn('SelectionCode/ListSelectionCodeV2', text)
         self.assertIn("{indent: false}", text)
 
+    def test_manual_sync_requires_temporary_session(self):
+        http = '{http://www.mulesoft.org/schema/mule/http}'
+        common = ET.parse(ROOT / 'src/main/mule/common.xml').getroot()
+        adapter = next(e for e in common if e.attrib.get('name') == 't1-post-json')
+        request = adapter.find('.//' + http + 'request')
+        self.assertIsNotNone(request)
+        self.assertEqual(request.attrib['config-ref'], 't1_session_http')
+        self.assertIn("'Cookie': vars.t1Session", request.find(http + 'headers').text)
+        self.assertNotIn('http:basic-authentication', (ROOT / 'src/main/mule/common.xml').read_text())
+        for filename, flow_name in (('classifications.xml', 'manual-sync-classifications'),
+                                    ('jobs.xml', 'manual-sync-jobs')):
+            root = ET.parse(ROOT / 'src/main/mule' / filename).getroot()
+            flow = next(e for e in root if e.attrib.get('name') == flow_name)
+            self.assertTrue(any(e.attrib.get('variableName') == 't1Session'
+                                for e in flow.iter(CORE + 'set-variable')))
+            self.assertTrue(any('isBlank(vars.t1Session)' in e.attrib.get('expression', '')
+                                for e in flow.iter(CORE + 'when')))
+            self.assertTrue(any(e.attrib.get('variableName') == 't1Session'
+                                for e in flow.iter(CORE + 'remove-variable')))
+            choice = next(e for e in flow if e.tag == CORE + 'choice')
+            reject = choice.find(CORE + 'when')
+            self.assertEqual(reject.find(CORE + 'set-variable').attrib['value'], '#[400]')
+            self.assertFalse(any(e.attrib.get('name') == 'audit-new-run'
+                                 for e in reject.iter(CORE + 'flow-ref')))
+
     def test_compact_50_item_json_contract(self):
         # Synthetic job list to test exact outbound contract layout.
         jobs = [f'**-{n:05d}-****-***' for n in range(10000, 10050)]

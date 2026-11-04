@@ -15,25 +15,38 @@
         <http:listener config-ref="admin_listener" path="/internal/sync/classifications" allowedMethods="POST">
             <http:response statusCode="#[vars.httpStatus default 200]" />
         </http:listener>
-        <set-variable variableName="runId" value="#[uuid()]"/>
-        <set-variable variableName="domain" value="CLASSIFICATION"/>
-        <flow-ref name="audit-new-run"/>
-        <try>
-            <flow-ref name="sync-classification-pages"/>
-            <db:select config-ref="postgres" target="publication">
-                <db:sql><![CDATA[SELECT finance.publish_classifications(CAST(:run_id AS uuid)) AS published]]></db:sql>
-                <db:input-parameters>#[{run_id: vars.runId}]</db:input-parameters>
-            </db:select>
-            <set-payload mimeType="application/json" value="#[write({runId: vars.runId, status: 'SUCCEEDED', domain: vars.domain, published: vars.publication[0].published}, 'application/json', {indent: false})]"/>
-            <error-handler>
-                <on-error-continue type="ANY">
-                    <set-variable variableName="safeErrorCode" value="#[error.errorType.namespace ++ ':' ++ error.errorType.identifier]"/>
-                    <flow-ref name="audit-failed-run"/>
-                    <set-variable variableName="httpStatus" value="#[502]"/>
-                    <set-payload mimeType="application/json" value="#[write({runId: vars.runId, status: 'FAILED', errorCode: vars.safeErrorCode}, 'application/json', {indent: false})]"/>
-                </on-error-continue>
-            </error-handler>
-        </try>
+        <!-- Accept a temporary session only for this loopback-bound manual request. -->
+        <set-variable variableName="t1Session" value="#[attributes.headers.'x-t1-session' default '']"/>
+        <choice>
+            <when expression="#[isBlank(vars.t1Session)]">
+                <set-variable variableName="httpStatus" value="#[400]"/>
+                <remove-variable variableName="t1Session"/>
+                <set-payload mimeType="application/json" value="#[write({status: 'FAILED', errorCode: 'T1:SESSION_REQUIRED'}, 'application/json', {indent: false})]"/>
+            </when>
+            <otherwise>
+                <set-variable variableName="runId" value="#[uuid()]"/>
+                <set-variable variableName="domain" value="CLASSIFICATION"/>
+                <flow-ref name="audit-new-run"/>
+                <try>
+                    <flow-ref name="sync-classification-pages"/>
+                    <db:select config-ref="postgres" target="publication">
+                        <db:sql><![CDATA[SELECT finance.publish_classifications(CAST(:run_id AS uuid)) AS published]]></db:sql>
+                        <db:input-parameters>#[{run_id: vars.runId}]</db:input-parameters>
+                    </db:select>
+                    <set-payload mimeType="application/json" value="#[write({runId: vars.runId, status: 'SUCCEEDED', domain: vars.domain, published: vars.publication[0].published}, 'application/json', {indent: false})]"/>
+                    <error-handler>
+                        <on-error-continue type="ANY">
+                            <set-variable variableName="safeErrorCode" value="#[error.errorType.namespace ++ ':' ++ error.errorType.identifier]"/>
+                            <flow-ref name="audit-failed-run"/>
+                            <set-variable variableName="httpStatus" value="#[502]"/>
+                            <set-payload mimeType="application/json" value="#[write({runId: vars.runId, status: 'FAILED', errorCode: vars.safeErrorCode}, 'application/json', {indent: false})]"/>
+                        </on-error-continue>
+                    </error-handler>
+                </try>
+                <!-- Discard the session after success or handled failure. -->
+                <remove-variable variableName="t1Session"/>
+            </otherwise>
+        </choice>
     </flow>
 
     <sub-flow name="sync-classification-pages">

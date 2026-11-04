@@ -22,3 +22,7 @@ technologyone-openapi-*.json
 .tooling-project
 .github/modernize/
 tmp/
+
+# Python test/runtime caches
+__pycache__/
+*.py[cod]
