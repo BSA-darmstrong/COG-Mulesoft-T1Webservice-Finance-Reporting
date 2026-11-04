@@ -18,12 +18,9 @@
         <http:listener-connection host="${admin.host}" port="${admin.port}"/>
     </http:listener-config>
     <http:request-config name="t1_http">
-        <http:request-connection protocol="HTTPS" host="${t1.host}" port="${t1.port}">
-            <!-- BasicAuth is documented in the OpenAPI pack; test service-account access before rollout. -->
-            <http:authentication>
-                <http:basic-authentication username="${t1.username}" password="${t1.password}"/>
-            </http:authentication>
-        </http:request-connection>
+        <http:request-connection protocol="HTTPS"
+                                host="${t1.host}"
+                                port="${t1.port}"/>
     </http:request-config>
     <http:request-config name="t1_session_http"
                          enableCookies="false"

@@ -4,12 +4,10 @@ t1:
   host: "${T1_HOST}"
   port: "443"
   basePath: "${T1_BASE_PATH}"
-  username: "${T1_SERVICE_USERNAME}"
-  password: "${T1_SERVICE_PASSWORD}"
   timeoutMs: "60000"
 pg:
   host: "${PG_HOST}"
-  port: "5432"
+  port: "${PG_PORT}"
   database: "${PG_DATABASE}"
   user: "${PG_WRITER_USERNAME}"
   password: "${PG_WRITER_PASSWORD}"
