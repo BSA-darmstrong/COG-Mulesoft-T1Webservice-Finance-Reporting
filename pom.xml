@@ -10,7 +10,7 @@
     <mule.version>4.12.0</mule.version>
     <mule.maven.plugin.version>4.10.3</mule.maven.plugin.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-  <app.runtime>4.12.3</app.runtime></properties>
+  <app.runtime>4.12.4</app.runtime></properties>
   <build>
     <plugins>
       <plugin>
