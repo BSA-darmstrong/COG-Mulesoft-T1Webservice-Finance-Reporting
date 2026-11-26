@@ -1,6 +1,50 @@
 # Finance integration development state
 
-Updated: 26 November 2026 (Australia/Perth). Scope: Phase 2 technical foundation; no existing-system migration/live execution.
+Updated: 26 November 2026 (Australia/Perth). Scope: Phase 3 controlled local runtime acceptance and read-only database preflight; no existing-system migration/live source execution.
+
+## Current milestone: Phase 3 controlled acceptance
+
+See [the milestone evidence and exact gated procedure](docs/phase3-controlled-acceptance.md).
+Clean starting revision `e55f0d6`; unchanged Phase 2 artifact SHA-256
+`295e494d56ff92bc1807c2fce5c8e58f5cc12c1a51d2ec1a80e756b8b16f38a2`
+deployed successfully on local Mule EE **4.12.4**, Java 17.0.15, at 14:24:08 AWST.
+Health HTTP 200, headerless session HTTP 400 and disabled ledger HTTP 503 observed
+at 14:25:12. No source request, sync or publication. INFO logging operational;
+no captured ERROR/appender failures, stderr empty. Wrapper settings unchanged.
+Controlled STOP 0 shut down normally at 14:27:11; wrapper exited and 8081 closed.
+Package remains installed, runtime stopped, ledger default false. Broad offline
+tests/build were not repeated for this unchanged package.
+
+**Open P3-01:** safe endpoint bodies are JSON strings containing escaped JSON,
+not JSON objects. HTTP status/guard checks pass; response-contract acceptance
+remains open pending a focused correction/build/deployed raw-body check. No
+application source change is included in this exact-package acceptance milestone.
+4.13 packaging-framework/4.12.4 uncertainty is reduced for startup of this artifact
+only; enabled ledger transport and numeric fidelity are still untested.
+
+**Migration NO-GO / P3-02:** read-only Finance preflight found legacy
+finance.ledger_account, finance.ledger_period_balance and
+finance.commitment_snapshot. Their catalogue shape matches the old design-only
+V002 at `b61f0de`; installation history and contents are not verified. This
+supersedes the earlier operator report that ledger tables were absent. Writer
+cannot SELECT those tables, so no empty-table claim is justified. V001 constraint
+remains CLASSIFICATION/JOB only; new Phase 2 objects were not found.
+CHASM:5433 finance_reporting is PostgreSQL **17.12**, owner postgres; login
+finance_writer has no schema CREATE. Example writer/reader roles are not provisioned
+under those names. Counts independently observed: 9,681 jobs, 180 classifications;
+sync counts unchanged across checks. The psql preflight session had **ssl=false**.
+
+Before migration: DBA reconciles legacy data/history/dependencies and approves
+transition/coexistence, dedicated non-login owner with ops.sync_run ownership,
+actual roles/Phase 2-only grants, backup and isolated restore/rehearsal. No V002
+was applied here. Explicit operator execution approval remains required. The
+manual ledger endpoint automatically publishes after extraction: future invocation
+needs explicit snapshot-publication approval as well as live access/enablement.
+It has no stage-only switch. FIN-01..FIN-08 remain open without blocking independent
+technical work. New evidence KC-07..KC-10 is queued locally, not published.
+
+Historical sections below retain their original scope; this section supersedes
+their pending-deployment status and the earlier absent-ledger observation.
 
 ## Accepted Phase 1 baseline (historical)
 

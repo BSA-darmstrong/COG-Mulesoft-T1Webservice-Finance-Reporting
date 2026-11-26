@@ -96,6 +96,23 @@ Maintain this register during subsequent authorised development. Add dated Finan
 decisions and evidence without silently replacing original assumptions; identify
 which configuration/calculation version and snapshots each decision affects.
 
+## Phase 3 controlled acceptance update — 26 November 2026
+
+FIN-01 through FIN-08 remain OPEN; no Finance decision or business sign-off was
+recorded. Local 4.12.4 deployment and disabled-endpoint checks add technical runtime
+evidence only. No financial source data was extracted, transformed or published.
+Legacy ledger tables found in the existing database have unverified contents and
+provenance; their older financial_year/numeric(20,4) shape does not establish
+approved period meaning, amount basis or an acceptable precision transformation.
+Preserve them pending technical migration review; do not import their assumptions
+into the source-preserving new model.
+
+Technical migration blockers and the open HTTP response-format defect are tracked
+in [Phase 3 acceptance](phase3-controlled-acceptance.md). A future invocation of the
+manual pair endpoint automatically publishes and therefore requires explicit
+publication approval. Finance UAT and financial interpretation remain separate
+from independent technical work and operator execution authorisation.
+
 ## Phase 2 technical handover evidence
 
 The source-preserving implementation now has disabled manual pair orchestration,

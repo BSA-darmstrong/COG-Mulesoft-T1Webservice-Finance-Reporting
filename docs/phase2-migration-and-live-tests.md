@@ -4,6 +4,15 @@ Status: proposed operator procedure, not executed against the existing Finance D
 Only disposable local PostgreSQL tests have applied V001/V002 during development.
 No TechnologyOne requests, existing sync triggers or scheduled execution occurred.
 
+**Phase 3 update, 26 November 2026:** exact package deployed on 4.12.4; safe HTTP
+statuses verified, encoded-string response defect remains open. Existing database
+preflight found legacy ledger/commitment tables matching the original design-only
+V002 shape. **Stop this first-application procedure** until DBA-approved legacy
+transition/coexistence, ownership and restore rehearsal are complete. The endpoint
+automatically publishes; extraction approval alone cannot authorise its execution.
+Use [the current gated procedure and evidence](phase3-controlled-acceptance.md)
+for exact target findings, grants, backup, rollback and source-verification sequence.
+
 ## Implemented contract
 
 Manual `POST /internal/sync/ledgers` uses the existing loopback listener and
