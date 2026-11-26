@@ -11,8 +11,193 @@
       http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
       http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd">
 
+    <!-- No Scheduler anywhere. Every trigger here is manual, loopback-bound and disabled by default.
+         Responses are built with ONE serialization (ee:transform output application/json); a String
+         payload built with write() was serialized a second time by the HTTP layer (defect P3-01). -->
 
-    <!-- No Scheduler. Disabled by default; shared adapter retains no cookies. -->
+    <!-- Shared by the extraction flows. Safe error classification only; never the message or any body. -->
+    <error-handler name="ledger-run-failure-handler">
+        <on-error-continue type="ANY" logException="false">
+            <set-variable variableName="safeErrorCode" value="#[error.errorType.namespace ++ ':' ++ error.errorType.identifier]"/>
+            <set-variable variableName="auditRecorded" value="#[true]"/>
+            <try>
+                <db:select config-ref="postgres" target="ledgerFailure">
+                    <db:sql>SELECT ops.ledger_fail(CAST(:run AS uuid),:code) AS recorded</db:sql>
+                    <db:input-parameters>#[{run: vars.runId, code: vars.safeErrorCode}]</db:input-parameters>
+                </db:select>
+                <set-variable variableName="auditRecorded" value="#[vars.ledgerFailure[0].recorded default false]"/>
+                <error-handler>
+                    <on-error-continue type="ANY" logException="false">
+                        <set-variable variableName="auditRecorded" value="#[false]"/>
+                    </on-error-continue>
+                </error-handler>
+            </try>
+            <set-variable variableName="httpStatus" value="#[502]"/>
+            <ee:transform>
+                <ee:message>
+                    <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{runId: vars.runId, status: "FAILED", errorCode: vars.safeErrorCode, auditRecorded: vars.auditRecorded}]]></ee:set-payload>
+                </ee:message>
+            </ee:transform>
+        </on-error-continue>
+    </error-handler>
+
+    <!-- STAGE ONLY: extract both ledgers and technically validate the run. Publishes nothing.
+         Needs ledger.enabled only. The run stays RUNNING/validated until a separate publish request. -->
+    <flow name="manual-stage-ledgers" maxConcurrency="1">
+        <http:listener config-ref="admin_listener" path="/internal/sync/ledgers/stage" allowedMethods="POST">
+            <http:response statusCode="#[vars.httpStatus default 200]"/>
+        </http:listener>
+        <choice>
+            <when expression="#[p('ledger.enabled') != 'true']">
+                <set-variable variableName="httpStatus" value="#[503]"/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "DISABLED", errorCode: "LEDGER:DISABLED"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <when expression="#[isBlank(attributes.headers.'x-t1-session' default '')]">
+                <set-variable variableName="httpStatus" value="#[400]"/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "FAILED", errorCode: "T1:SESSION_REQUIRED"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <when expression="#[!(['TEST','PROD'] contains p('ledger.sourceEnvironment')) or (p('ledger.batchSize') as Number) &lt; 1 or (p('ledger.batchSize') as Number) &gt; 100]">
+                <set-variable variableName="httpStatus" value="#[503]"/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "FAILED", errorCode: "LEDGER:CONFIGURATION"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <otherwise>
+                <set-variable variableName="t1Session" value="#[attributes.headers.'x-t1-session']"/>
+                <set-variable variableName="runId" value="#[uuid()]"/>
+                <try>
+                    <flow-ref name="stage-validated-ledger-run"/>
+                    <ee:transform>
+                        <ee:message>
+                            <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{runId: vars.runId, status: "STAGED", validation: read(vars.ledgerValidation[0].validation, "application/json")}]]></ee:set-payload>
+                        </ee:message>
+                    </ee:transform>
+                    <error-handler ref="ledger-run-failure-handler"/>
+                </try>
+                <remove-variable variableName="t1Session"/>
+            </otherwise>
+        </choice>
+    </flow>
+
+    <!-- PUBLISH ONE IDENTIFIED, PREVIOUSLY VALIDATED RUN. Needs ledger.enabled AND ledger.publishEnabled.
+         Takes no source session and makes no source request. Completeness and freshness are rechecked
+         inside the database under its locks. A rejected run is left as it was (staged), never failed. -->
+    <flow name="manual-publish-ledger" maxConcurrency="1">
+        <http:listener config-ref="admin_listener" path="/internal/sync/ledgers/publish" allowedMethods="POST">
+            <http:response statusCode="#[vars.httpStatus default 200]"/>
+        </http:listener>
+        <choice>
+            <when expression="#[p('ledger.enabled') != 'true']">
+                <set-variable variableName="httpStatus" value="#[503]"/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "DISABLED", errorCode: "LEDGER:DISABLED"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <when expression="#[p('ledger.publishEnabled') != 'true']">
+                <set-variable variableName="httpStatus" value="#[503]"/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "DISABLED", errorCode: "LEDGER:PUBLICATION_DISABLED"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <otherwise>
+                <try>
+                    <ee:transform>
+                        <ee:variables>
+                            <ee:set-variable variableName="requestedRun"><![CDATA[%dw 2.0
+output application/java
+---
+(payload.runId default "") as String]]></ee:set-variable>
+                        </ee:variables>
+                    </ee:transform>
+                    <error-handler>
+                        <on-error-continue type="ANY" logException="false">
+                            <set-variable variableName="requestedRun" value="#['']"/>
+                        </on-error-continue>
+                    </error-handler>
+                </try>
+                <choice>
+                    <when expression="#[!(vars.requestedRun matches /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/)]">
+                        <set-variable variableName="httpStatus" value="#[400]"/>
+                        <ee:transform>
+                            <ee:message>
+                                <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "FAILED", errorCode: "LEDGER:RUN_ID_REQUIRED"}]]></ee:set-payload>
+                            </ee:message>
+                        </ee:transform>
+                    </when>
+                    <otherwise>
+                        <try>
+                            <db:select config-ref="postgres" target="ledgerPublished">
+                                <db:sql>SELECT finance.ledger_publish_staged(CAST(:run AS uuid)) AS generation_number</db:sql>
+                                <db:input-parameters>#[{run: vars.requestedRun}]</db:input-parameters>
+                            </db:select>
+                            <ee:transform>
+                                <ee:message>
+                                    <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{runId: vars.requestedRun, status: "PUBLISHED", generation: vars.ledgerPublished[0].generation_number}]]></ee:set-payload>
+                                </ee:message>
+                            </ee:transform>
+                            <error-handler>
+                                <on-error-continue type="ANY" logException="false">
+                                    <set-variable variableName="httpStatus" value="#[409]"/>
+                                    <ee:transform>
+                                        <ee:message>
+                                            <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{runId: vars.requestedRun, status: "REJECTED", errorCode: error.errorType.namespace ++ ":" ++ error.errorType.identifier}]]></ee:set-payload>
+                                        </ee:message>
+                                    </ee:transform>
+                                </on-error-continue>
+                            </error-handler>
+                        </try>
+                    </otherwise>
+                </choice>
+            </otherwise>
+        </choice>
+    </flow>
+
+    <!-- COMBINED extract + validate + publish. Needs BOTH flags, so it cannot publish unless publication is
+         separately enabled, and it extracts nothing when it could not publish. Prefer stage then publish. -->
     <flow name="manual-sync-ledgers" maxConcurrency="1">
         <http:listener config-ref="admin_listener" path="/internal/sync/ledgers" allowedMethods="POST">
             <http:response statusCode="#[vars.httpStatus default 200]"/>
@@ -20,62 +205,92 @@
         <choice>
             <when expression="#[p('ledger.enabled') != 'true']">
                 <set-variable variableName="httpStatus" value="#[503]"/>
-                <set-payload mimeType="application/json" value='#[write({status: "DISABLED", errorCode: "LEDGER:DISABLED"}, "application/json")]'/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "DISABLED", errorCode: "LEDGER:DISABLED"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <when expression="#[p('ledger.publishEnabled') != 'true']">
+                <set-variable variableName="httpStatus" value="#[503]"/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "DISABLED", errorCode: "LEDGER:PUBLICATION_DISABLED"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
             </when>
             <when expression="#[isBlank(attributes.headers.'x-t1-session' default '')]">
                 <set-variable variableName="httpStatus" value="#[400]"/>
-                <set-payload mimeType="application/json" value='#[write({status: "FAILED", errorCode: "T1:SESSION_REQUIRED"}, "application/json")]'/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "FAILED", errorCode: "T1:SESSION_REQUIRED"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
             </when>
             <when expression="#[!(['TEST','PROD'] contains p('ledger.sourceEnvironment')) or (p('ledger.batchSize') as Number) &lt; 1 or (p('ledger.batchSize') as Number) &gt; 100]">
                 <set-variable variableName="httpStatus" value="#[503]"/>
-                <set-payload mimeType="application/json" value='#[write({status: "FAILED", errorCode: "LEDGER:CONFIGURATION"}, "application/json")]'/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "FAILED", errorCode: "LEDGER:CONFIGURATION"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
             </when>
             <otherwise>
                 <set-variable variableName="t1Session" value="#[attributes.headers.'x-t1-session']"/>
                 <set-variable variableName="runId" value="#[uuid()]"/>
                 <try>
-                    <db:select config-ref="postgres" target="ledgerRun">
-                        <db:sql><![CDATA[SELECT ops.ledger_begin(CAST(:run AS uuid),:environment,:year,
-                            :actual,:budget,CAST(:minimum AS integer),CAST(:maximum AS integer),
-                            CAST(:ratio AS numeric),CAST(:empty AS boolean)) AS generation_number]]></db:sql>
-                        <db:input-parameters>#[{run: vars.runId, environment: p('ledger.sourceEnvironment'),
-                            year: p('ledger.financialYear'), actual: p('ledger.actualLedger'), budget: p('ledger.budgetLedger'),
-                            minimum: p('ledger.minAccounts'), maximum: p('ledger.maxAccounts'),
-                            ratio: p('ledger.minPreviousRatio'), empty: p('ledger.allowEmptyPeriods')}]</db:input-parameters>
-                    </db:select>
-                    <flow-ref name="extract-ledger-pair"/>
+                    <flow-ref name="stage-validated-ledger-run"/>
                     <db:select config-ref="postgres" target="ledgerPublished">
-                        <db:sql>SELECT finance.ledger_publish(CAST(:run AS uuid)) AS generation_number</db:sql>
+                        <db:sql>SELECT finance.ledger_publish_staged(CAST(:run AS uuid)) AS generation_number</db:sql>
                         <db:input-parameters>#[{run: vars.runId}]</db:input-parameters>
                     </db:select>
-                    <set-payload mimeType="application/json" value='#[write({runId: vars.runId, status: "SUCCEEDED", generation: vars.ledgerPublished[0].generation_number}, "application/json")]'/>
-                    <error-handler>
-                        <on-error-continue type="ANY" logException="false">
-                            <set-variable variableName="safeErrorCode" value="#[error.errorType.namespace ++ ':' ++ error.errorType.identifier]"/>
-                            <set-variable variableName="auditRecorded" value="#[true]"/>
-                            <try>
-                                <db:select config-ref="postgres" target="ledgerFailure">
-                                    <db:sql>SELECT ops.ledger_fail(CAST(:run AS uuid),:code) AS recorded</db:sql>
-                                    <db:input-parameters>#[{run: vars.runId, code: vars.safeErrorCode}]</db:input-parameters>
-                                </db:select>
-                                <set-variable variableName="auditRecorded" value="#[vars.ledgerFailure[0].recorded default false]"/>
-                                <error-handler>
-                                    <on-error-continue type="ANY" logException="false">
-                                        <set-variable variableName="auditRecorded" value="#[false]"/>
-                                    </on-error-continue>
-                                </error-handler>
-                            </try>
-                            <set-variable variableName="httpStatus" value="#[502]"/>
-                            <set-payload mimeType="application/json" value='#[write({runId: vars.runId, status: "FAILED", errorCode: vars.safeErrorCode, auditRecorded: vars.auditRecorded}, "application/json")]'/>
-                        </on-error-continue>
-                    </error-handler>
+                    <ee:transform>
+                        <ee:message>
+                            <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{runId: vars.runId, status: "SUCCEEDED", generation: vars.ledgerPublished[0].generation_number}]]></ee:set-payload>
+                        </ee:message>
+                    </ee:transform>
+                    <error-handler ref="ledger-run-failure-handler"/>
                 </try>
                 <remove-variable variableName="t1Session"/>
             </otherwise>
         </choice>
     </flow>
 
+    <!-- Begin + extract both ledgers + technical validation. NEVER publishes. -->
+    <sub-flow name="stage-validated-ledger-run">
+        <db:select config-ref="postgres" target="ledgerRun">
+            <db:sql><![CDATA[SELECT ops.ledger_begin(CAST(:run AS uuid),:environment,:year,
+                :actual,:budget,CAST(:minimum AS integer),CAST(:maximum AS integer),
+                CAST(:ratio AS numeric),CAST(:empty AS boolean)) AS generation_number]]></db:sql>
+            <db:input-parameters>#[{run: vars.runId, environment: p('ledger.sourceEnvironment'),
+                year: p('ledger.financialYear'), actual: p('ledger.actualLedger'), budget: p('ledger.budgetLedger'),
+                minimum: p('ledger.minAccounts'), maximum: p('ledger.maxAccounts'),
+                ratio: p('ledger.minPreviousRatio'), empty: p('ledger.allowEmptyPeriods')}]</db:input-parameters>
+        </db:select>
+        <flow-ref name="extract-ledger-pair"/>
+        <db:select config-ref="postgres" target="ledgerValidation">
+            <db:sql>SELECT CAST(ops.ledger_stage_validate(CAST(:run AS uuid)) AS text) AS validation</db:sql>
+            <db:input-parameters>#[{run: vars.runId}]</db:input-parameters>
+        </db:select>
+    </sub-flow>
+
     <sub-flow name="extract-ledger-pair">
+        <set-variable variableName="preserveRawResponse" value="#[true]"/>
         <foreach collection="#[[p('ledger.actualLedger'),p('ledger.budgetLedger')]]">
             <set-variable variableName="ledgerName" value="#[payload]"/>
             <foreach collection="#[['A','I']]">
@@ -85,7 +300,7 @@
                 <flow-ref name="t1-post-json"/>
                 <db:select config-ref="postgres" target="ledgerEnumeration">
                     <db:sql>SELECT stage.ledger_accounts(CAST(:run AS uuid),:ledger,:status,CAST(:response AS jsonb)) AS account_count</db:sql>
-                    <db:input-parameters>#[{run: vars.runId, ledger: vars.ledgerName, status: vars.recordStatus, response: write(payload,'application/json',{indent: false}) as String}]</db:input-parameters>
+                    <db:input-parameters>#[{run: vars.runId, ledger: vars.ledgerName, status: vars.recordStatus, response: vars.t1RawResponse}]</db:input-parameters>
                 </db:select>
             </foreach>
             <db:select config-ref="postgres" target="ledgerAccounts">
@@ -98,7 +313,7 @@
                 <flow-ref name="t1-post-json"/>
                 <db:select config-ref="postgres" target="ledgerBatch">
                     <db:sql>SELECT stage.ledger_balances(CAST(:run AS uuid),CAST(:requested AS jsonb),CAST(:response AS jsonb)) AS accounts_received</db:sql>
-                    <db:input-parameters>#[{run: vars.runId, requested: write(vars.requestObject.Items,'application/json',{indent: false}) as String, response: write(payload,'application/json',{indent: false}) as String}]</db:input-parameters>
+                    <db:input-parameters>#[{run: vars.runId, requested: write(vars.requestObject.Items,'application/json',{indent: false}) as String, response: vars.t1RawResponse}]</db:input-parameters>
                 </db:select>
             </foreach>
         </foreach>

@@ -1,5 +1,7 @@
 # Phase 3 controlled acceptance — 26 November 2026
 
+> **Update (remediation):** P3-01 is resolved locally, ledger staging is separated from publication (V003), and the migration transition is rehearsed: see [DEVELOPMENT-STATE.md](../DEVELOPMENT-STATE.md) and [legacy-ledger-reconciliation.md](legacy-ledger-reconciliation.md). Text below is the original acceptance record; step 4 of the live sequence now uses `/internal/sync/ledgers/stage`, and publication uses `/internal/sync/ledgers/publish` with its own approval.
+
 Outcome: current Phase 2 package deploys on local Mule 4.12.4; safe HTTP status
 checks pass. Response format acceptance remains open. Existing-database migration
 is **NO-GO** until the legacy schema and migration ownership are reconciled.

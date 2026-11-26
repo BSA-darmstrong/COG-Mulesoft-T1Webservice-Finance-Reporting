@@ -18,18 +18,44 @@ class ScaffoldTest(unittest.TestCase):
             with self.subTest(file=path.name):
                 ET.parse(path)
 
-    def test_ledger_trigger_disabled_and_guarded(self):
+    def test_ledger_triggers_disabled_guarded_and_separated(self):
         root = ET.parse(ROOT / 'src/main/mule/ledger.xml').getroot()
         self.assertFalse(list(root.iter(CORE+'scheduler')))
-        flow = next(e for e in root if e.attrib.get('name') == 'manual-sync-ledgers')
-        choice = flow.find(CORE+'choice')
-        guards = choice.findall(CORE+'when')
-        self.assertIn("ledger.enabled", guards[0].attrib['expression'])
-        self.assertIn("x-t1-session", guards[1].attrib['expression'])
-        for guard in guards:
-            self.assertFalse(list(guard.iter(CORE+'flow-ref')))
-            self.assertFalse(list(guard.iter('{http://www.mulesoft.org/schema/mule/db}select')))
-        self.assertRegex((ROOT / 'src/main/resources/config.yaml').read_text(), r'ledger:\s+enabled: "false"')
+        flows = {e.attrib['name']: e for e in root if e.tag == CORE+'flow'}
+        self.assertEqual(set(flows), {'manual-stage-ledgers', 'manual-publish-ledger', 'manual-sync-ledgers'})
+        db = '{http://www.mulesoft.org/schema/mule/db}select'
+        expected = {  # every rejecting guard, in order, before any flow-ref or database work
+            'manual-stage-ledgers': ['ledger.enabled', 'x-t1-session', 'ledger.sourceEnvironment'],
+            'manual-publish-ledger': ['ledger.enabled', 'ledger.publishEnabled'],
+            'manual-sync-ledgers': ['ledger.enabled', 'ledger.publishEnabled', 'x-t1-session', 'ledger.sourceEnvironment']}
+        for name, tokens in expected.items():
+            guards = flows[name].find(CORE+'choice').findall(CORE+'when')
+            self.assertEqual(len(guards), len(tokens), name)
+            for guard, token in zip(guards, tokens):
+                self.assertIn(token, guard.attrib['expression'], name)
+                self.assertFalse(list(guard.iter(CORE+'flow-ref')), name)
+                self.assertFalse(list(guard.iter(db)), name)
+        # Stage-only: no publication call is reachable from the stage flow or its sub-flows.
+        subflows = {e.attrib['name']: e for e in root if e.tag == CORE+'sub-flow'}
+        reachable = [flows['manual-stage-ledgers']] + list(subflows.values())
+        for node in reachable:
+            text = ET.tostring(node, encoding='unicode')
+            self.assertNotIn('ledger_publish', text, node.attrib['name'])
+        # Publication needs a run identifier, takes no source session and never contacts the source.
+        publish = ET.tostring(flows['manual-publish-ledger'], encoding='unicode')
+        self.assertIn('ledger_publish_staged', publish)
+        self.assertNotIn('flow-ref', publish)
+        self.assertNotIn('x-t1-session', publish)
+        self.assertNotIn('t1-post-json', publish)
+        config = (ROOT / 'src/main/resources/config.yaml').read_text()
+        self.assertRegex(config, r'ledger:\s+enabled: "false"')
+        self.assertRegex(config, r'publishEnabled: "false"')
+
+    def test_responses_use_a_single_json_serialization(self):
+        # P3-01: set-payload(write(...)) produced a String that the HTTP layer serialized again.
+        for path in XMLS:
+            text = path.read_text()
+            self.assertNotRegex(text, r'<set-payload[^>]*value=[^>]*write\(', path.name)
 
     def test_flow_references_resolve_and_acyclic(self):
         documents = [ET.parse(x).getroot() for x in XMLS]

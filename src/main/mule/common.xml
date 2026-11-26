@@ -73,6 +73,14 @@
                 <raise-error type="T1:BAD_REQUEST" description="Source rejected request document"/>
             </when>
         </choice>
+        <!-- Opt-in (ledger path): keep the exact response text. Parsing to Java numbers below converts
+             decimals to double and loses source precision (observed: -12345678901234567890.123456789
+             became -12345678901234567000). Phase 1 flows do not set this and are unchanged. -->
+        <choice>
+            <when expression="#[vars.preserveRawResponse default false]">
+                <set-variable variableName="t1RawResponse" value="#[payload.^raw as String {encoding: 'UTF-8'}]"/>
+            </when>
+        </choice>
         <ee:transform doc:name="Parse T1 JSON">
             <ee:message>
                 <ee:set-payload><![CDATA[%dw 2.0
@@ -124,11 +132,25 @@ if (payload is Object) payload else read(payload as String, "application/json")]
             <db:select config-ref="postgres">
                 <db:sql>SELECT 1 AS db_ready</db:sql>
             </db:select>
-            <set-payload mimeType="application/json" value="#[write({status: 'UP', database: 'REACHABLE'}, 'application/json')]"/>
+            <ee:transform>
+                <ee:message>
+                    <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "UP", database: "REACHABLE"}]]></ee:set-payload>
+                </ee:message>
+            </ee:transform>
             <error-handler>
                 <on-error-continue type="ANY">
                     <set-variable variableName="httpStatus" value="#[503]"/>
-                    <set-payload mimeType="application/json" value="#[write({status: 'DOWN', database: 'UNAVAILABLE'}, 'application/json')]"/>
+                    <ee:transform>
+                        <ee:message>
+                            <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "DOWN", database: "UNAVAILABLE"}]]></ee:set-payload>
+                        </ee:message>
+                    </ee:transform>
                 </on-error-continue>
             </error-handler>
         </try>
@@ -161,10 +183,15 @@ if (payload is Object) payload else read(payload as String, "application/json")]
                               value="#[400]"
                               doc:name="Set bad request status"
                               doc:description="Sets HTTP 400 for a missing session header"/>
-                <set-payload mimeType="application/json"
-                             value="#[write({httpStatus: 400, authenticated: false}, 'application/json', {indent: false})]"
-                             doc:name="Return missing-session result"
-                             doc:description="Returns only status and authentication failure"/>
+                <ee:transform doc:name="Return missing-session result"
+                              doc:description="Returns only status and authentication failure">
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{httpStatus: 400, authenticated: false}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
             </when>
             <otherwise doc:name="Test session"
                        doc:description="Submits one minimal read-only classification request with the supplied cookie">
@@ -244,10 +271,15 @@ var responseBody =
                               value="#[if (vars.safeErrorType == 'HTTP:TIMEOUT') 504 else if (vars.failureType == 'CONNECTION') 502 else 500]"
                               doc:name="Set diagnostic status"
                               doc:description="Uses 502 or 504 for transport failures and 500 for internal failures"/>
-                <set-payload mimeType="application/json"
-                             value="#[write({httpStatus: vars.httpStatus, authenticated: null, failureType: vars.failureType, errorType: vars.safeErrorType}, 'application/json', {indent: false})]"
-                             doc:name="Return safe failure result"
-                             doc:description="Returns only safe status and Mule error classification fields"/>
+                <ee:transform doc:name="Return safe failure result"
+                              doc:description="Returns only safe status and Mule error classification fields">
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{httpStatus: vars.httpStatus, authenticated: null, failureType: vars.failureType, errorType: vars.safeErrorType}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
             </on-error-continue>
         </error-handler>
     </flow>

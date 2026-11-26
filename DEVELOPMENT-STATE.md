@@ -1,8 +1,42 @@
 # Finance integration development state
 
-Updated: 26 November 2026 (Australia/Perth). Scope: Phase 3 controlled local runtime acceptance and read-only database preflight; no existing-system migration/live source execution.
+Updated: 26 November 2026 (Australia/Perth). Scope: Phase 3 remediation; no existing-system migration/live source execution.
 
-## Current milestone: Phase 3 controlled acceptance
+## Current milestone: Phase 3 remediation (accepted local baseline)
+
+Updated 26 November 2026. Supersedes the open P3-01/stage-only statements in the next section.
+
+- **P3-01 resolved locally.** `set-payload(write(...))` was serialised twice by the HTTP layer; all
+  flows now use one `ee:transform` (`output application/json indent=false`). Verified on a private copy
+  of Mule EE 4.12.4 (health, session, all ledger paths return JSON objects, `application/json`).
+- **New defect fixed (DATA transport).** The shared adapter's `output application/java` parse turned a
+  source decimal into a double. Ledger staging now uses the raw response text (`preserveRawResponse`);
+  Phase 1 flows are unchanged. Exact value verified through Mule -> JDBC -> jsonb -> numeric (synthetic stub).
+- **Stage-only vs publication.** V003 adds `ops.ledger_stage_validate` (completeness report + validation
+  receipt, never publishes) and `finance.ledger_publish_staged` (needs a receipt, then `ledger_publish`
+  rechecks stale/complete under its locks). Endpoints: `/internal/sync/ledgers/stage` (`ledger.enabled`),
+  `/internal/sync/ledgers/publish` (body `{"runId":...}`, needs `ledger.enabled` AND `ledger.publishEnabled`,
+  no session, no source request), and the combined `/internal/sync/ledgers` (needs both flags). All default
+  false. The writer no longer holds EXECUTE on `finance.ledger_publish` itself.
+- **Legacy reconciliation.** [docs/legacy-ledger-reconciliation.md](docs/legacy-ledger-reconciliation.md):
+  coexist, preserve, never edit legacy. `db/transition/P000` (DBA prep), `P001` (preflight guard),
+  `db/inspection/` (single-grid read-only script), `db/grants_ledger.sql` (Phase 2/3-only grants).
+  Rehearsed on a disposable legacy-shaped database incl. backup/restore and failure injection.
+  The real database is unchanged; **migration remains NO-GO** pending the operator inspection, DBA
+  decision, approved owner/roles, real backup/restore and explicit approval.
+- **Validation:** `mvn clean package` BUILD SUCCESS; 35 offline/disposable-PostgreSQL tests pass;
+  11 local Mule runtime tests pass (opt-in `tests/local_runtime_acceptance.py`, needs
+  FINANCE_OFFLINE_PG_BIN and FINANCE_MULE_HOME; uses a loopback HTTPS stub, no T1 request).
+  Artifact SHA-256 recorded in the milestone report; not deployed to the installed runtime.
+- **Next milestone:** operator runs the inspection; DBA decision; approved migration of a restored copy,
+  then of the shared database; then separately authorised supervised live source verification
+  (TEST), staging, and publication. Knowledge register KC-11..KC-13 added (unpublished).
+
+Still open (unchanged): OPS-001 licence 26 Dec 2026, SEC-001 credential in JVM args, SEC-002 non-TLS,
+Maven settings, 4.13 packaging vs 4.12.4 runtime, KNOWLEDGE-001, live completeness/identity/batching and
+live decimal transport. An abandoned staged run stays RUNNING (no retention policy yet).
+
+## Previous milestone: Phase 3 controlled acceptance (historical)
 
 See [the milestone evidence and exact gated procedure](docs/phase3-controlled-acceptance.md).
 Clean starting revision `e55f0d6`; unchanged Phase 2 artifact SHA-256

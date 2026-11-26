@@ -156,3 +156,5 @@ roll back V002; successful migrations require a reviewed restore/forward-fix pla
 Do not delete or modify successful snapshots as a rollback shortcut. No retention
 purge or abandoned-run watchdog is implemented. Staging/run growth and source-drift
 reconciliation require operational ownership before scheduling/production use.
+
+> **Phase 3 remediation:** apply `V003__ledger_stage_validate_and_controlled_publish.sql` after V002, then `db/grants_ledger.sql`. On a database that already holds the legacy design-only ledger tables follow [legacy-ledger-reconciliation.md](legacy-ledger-reconciliation.md) (P000, P001) instead of running V002 directly.

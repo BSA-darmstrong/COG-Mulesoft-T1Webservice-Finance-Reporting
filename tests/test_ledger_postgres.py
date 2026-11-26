@@ -50,7 +50,8 @@ class LedgerPostgresTest(unittest.TestCase):
             cls.started = True
             cls.sql('CREATE ROLE migration_owner NOLOGIN; CREATE ROLE t1_mule_writer NOLOGIN; '
                     'CREATE ROLE finance_powerbi_reader NOLOGIN; GRANT CREATE ON DATABASE postgres TO migration_owner;', role=None)
-            for name in ['V001__finance_foundation.sql', 'V002__future_ledger_grain.sql']:
+            for name in ['V001__finance_foundation.sql', 'V002__future_ledger_grain.sql',
+                         'V003__ledger_stage_validate_and_controlled_publish.sql']:
                 cls.sql((ROOT/'db/migrations'/name).read_text(), role='migration_owner')
             cls.sql((ROOT/'db/grants_example.sql').read_text(), role='migration_owner')
         except Exception:
@@ -112,7 +113,8 @@ class LedgerPostgresTest(unittest.TestCase):
             self.load(ledger,run=run)
 
     def publish(self, run=None, fail=False):
-        return self.sql(f"SELECT finance.ledger_publish('{run or self.run}');", fail=fail)
+        # Direct finance.ledger_publish is an owner/DBA capability; the writer only has publish_staged.
+        return self.sql(f"SELECT finance.ledger_publish('{run or self.run}');", fail=fail, role='migration_owner')
 
     def count(self, table, run=None):
         return int(self.sql(f"SELECT count(*) FROM {table} WHERE run_id='{run or self.run}';", role='migration_owner'))
@@ -204,6 +206,7 @@ class LedgerPostgresTest(unittest.TestCase):
                 self.sql(f'SELECT * FROM {table};',role=role,fail=True)
                 self.sql(f'DELETE FROM {table};',role=role,fail=True)
         self.sql(f"SELECT finance.ledger_publish('{self.run}');",role='finance_powerbi_reader',fail=True)
+        self.sql(f"SELECT finance.ledger_publish('{self.run}');",role='t1_mule_writer',fail=True)
         self.sql(f"SELECT ops.ledger_open('{self.run}');",fail=True)
 
     def test_empty_periods_require_policy_and_never_zero_fill(self):
@@ -255,6 +258,93 @@ class LedgerPostgresTest(unittest.TestCase):
         year_run=self.begin(year='EXPLICIT_UNVERIFIED_LABEL')
         self.ready(year_run);self.publish(year_run)
         self.assertEqual(self.sql(f"SELECT DISTINCT financial_year_label FROM finance.v_ledger_history WHERE run_id='{year_run}';",role='finance_powerbi_reader'),'EXPLICIT_UNVERIFIED_LABEL')
+
+    # --- Phase 3: extraction/validation separated from publication -------------------
+    def validate(self, run=None, fail=False):
+        return self.sql(f"SELECT ops.ledger_stage_validate('{run or self.run}');", fail=fail)
+
+    def publish_staged(self, run=None, fail=False, role='t1_mule_writer'):
+        return self.sql(f"SELECT finance.ledger_publish_staged('{run or self.run}');", fail=fail, role=role)
+
+    def test_stage_validation_publishes_nothing_and_is_idempotent(self):
+        self.ready()
+        first = json.loads(self.validate())
+        self.assertFalse(first['published'])
+        self.assertEqual((first['accounts'], first['periodRows']), (4, 8))
+        self.assertEqual(json.loads(self.validate()), first)
+        self.assertEqual(self.count('finance.ledger_generation'), 0)
+        self.assertEqual(self.count('finance.ledger_snapshot_account'), 0)
+        self.assertEqual(self.sql(f"SELECT count(*) FROM finance.ledger_current WHERE run_id='{self.run}';", role='migration_owner'), '0')
+        self.assertEqual(self.sql(f"SELECT count(*) FROM ops.ledger_event WHERE run_id='{self.run}' AND operation='STAGE_VALIDATED';", role='migration_owner'), '1')
+        self.assertEqual(self.sql(f"SELECT status FROM ops.sync_run WHERE run_id='{self.run}';", role='migration_owner'), 'RUNNING')
+
+    def test_incomplete_run_cannot_be_validated_or_published_staged(self):
+        for ledger in self.accounts:
+            self.enumerate(ledger); self.enumerate(ledger, 'I')
+        self.load('27JLACT')
+        self.validate(fail=True)
+        self.publish_staged(fail=True)
+        self.assertEqual(self.count('finance.ledger_generation'), 0)
+
+    def test_publish_staged_requires_prior_validation(self):
+        self.ready()
+        self.publish_staged(fail=True)
+        self.assertEqual(self.count('finance.ledger_generation'), 0)
+        self.validate()
+        generation = self.publish_staged()
+        self.assertEqual(self.count('finance.ledger_snapshot_balance'), 8)
+        self.assertEqual(self.sql("SELECT run_id FROM finance.ledger_current WHERE source_environment='TEST';", role='migration_owner'), self.run)
+        self.assertEqual(self.publish_staged(), generation)  # idempotent replay
+        self.assertEqual(self.count('finance.ledger_generation'), 1)
+
+    def test_freshness_rechecked_at_publication_not_trusted_from_validation(self):
+        self.ready(); older = self.run
+        report = json.loads(self.validate(older))
+        self.assertTrue(report['freshAtValidation'])
+        newer = self.begin(); self.ready(newer); self.validate(newer); self.publish_staged(newer)
+        # the older run was fresh when validated; it is stale now and must be refused
+        self.publish_staged(older, fail=True)
+        self.assertEqual(self.count('finance.ledger_generation', older), 0)
+        self.assertEqual(self.sql("SELECT run_id FROM finance.ledger_current WHERE source_environment='TEST';", role='migration_owner'), newer)
+        stale_report = json.loads(self.validate(older))
+        self.assertFalse(stale_report['freshAtValidation'])  # reported, never published
+
+    def test_publication_recheck_blocks_a_floor_that_validation_accepted(self):
+        # Validation and publication share one completeness check; a decrease against the
+        # newly published generation is rejected at publication even after validation.
+        self.ready(); self.publish()
+        run = self.begin(ratio='0.80')
+        for ledger in self.accounts:
+            self.accounts[ledger]['A']['Items'][0]['LedgerAccounts'].pop()
+            self.balances[ledger]['Items'].pop()
+        self.ready(run)
+        self.validate(run, fail=True)
+        self.publish_staged(run, fail=True)
+
+    def test_published_and_failed_runs_cannot_be_revalidated_or_published(self):
+        self.ready(); self.validate(); self.publish_staged()
+        self.validate(fail=True)  # run is no longer open
+        run = self.begin(); self.ready(run); self.validate(run)
+        self.assertEqual(self.sql(f"SELECT ops.ledger_fail('{run}','LEDGER:ABANDONED');"), 't')
+        self.publish_staged(run, fail=True)
+        self.validate(run, fail=True)
+
+    def test_new_functions_are_granted_to_writer_only_and_helper_is_internal(self):
+        self.ready()
+        self.sql(f"SELECT ops.ledger_stage_validate('{self.run}');", role='finance_powerbi_reader', fail=True)
+        self.sql(f"SELECT finance.ledger_publish_staged('{self.run}');", role='finance_powerbi_reader', fail=True)
+        self.sql(f"SELECT ops.ledger_assert_complete('{self.run}');", role='t1_mule_writer', fail=True)
+        self.sql(f"SELECT ops.ledger_assert_complete('{self.run}');", role='finance_powerbi_reader', fail=True)
+        owners = self.sql("SELECT string_agg(DISTINCT pg_get_userbyid(proowner), ',') FROM pg_proc WHERE proname IN "
+                          "('ledger_assert_complete','ledger_stage_validate','ledger_publish_staged','ledger_publish');", role='migration_owner')
+        self.assertEqual(owners, 'migration_owner')
+        for name in ('ledger_assert_complete','ledger_stage_validate','ledger_publish_staged'):
+            self.assertEqual(self.sql(f"SELECT (SELECT proconfig FROM pg_proc WHERE proname='{name}')::text LIKE '%search_path=pg_catalog, pg_temp%' AND (SELECT prosecdef FROM pg_proc WHERE proname='{name}');", role='migration_owner'), 't')
+
+    def test_staging_then_validation_leaves_source_values_exact(self):
+        self.ready(); self.validate(); self.publish_staged()
+        row = self.sql(f"SELECT balance::text, balance2::text, units1::text FROM finance.v_ledger_current WHERE run_id='{self.run}' ORDER BY ledger_name,account_number_internal,source_period LIMIT 1;", role='finance_powerbi_reader')
+        self.assertEqual(row, '-12345678901234567890.123456789|-33.123456|-4.125')
 
 if __name__=='__main__':
     unittest.main()

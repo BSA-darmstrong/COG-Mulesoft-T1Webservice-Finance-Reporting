@@ -17,8 +17,15 @@ GRANT SELECT ON finance.v_job, finance.v_job_classification, finance.v_job_quali
 GRANT EXECUTE ON FUNCTION
  ops.ledger_begin(uuid,text,text,text,text,integer,integer,numeric,boolean),
  ops.ledger_pending_accounts(uuid,text),ops.ledger_fail(uuid,text),
- stage.ledger_accounts(uuid,text,text,jsonb),stage.ledger_balances(uuid,jsonb,jsonb),
- finance.ledger_publish(uuid) TO t1_mule_writer;
+ stage.ledger_accounts(uuid,text,text,jsonb),stage.ledger_balances(uuid,jsonb,jsonb) TO t1_mule_writer;
 GRANT SELECT ON finance.v_ledger_current,finance.v_ledger_history TO finance_powerbi_reader;
 -- Function owner must be a dedicated non-login migration owner, not the writer.
 -- Verify no inherited/default grants give the writer or reader ledger base-table DML.
+
+-- Phase 3 remediation: apply only after V003, as the same dedicated owner. The writer may
+-- validate a staged run and publish an identified, validated run. The writer is deliberately NOT
+-- granted finance.ledger_publish itself (it bypasses the validation receipt): only the owner/DBA
+-- holds that. The Mule triggers for each step are separately disabled by default.
+-- ledger_assert_complete stays internal (no grant).
+GRANT EXECUTE ON FUNCTION ops.ledger_stage_validate(uuid),
+ finance.ledger_publish_staged(uuid) TO t1_mule_writer;

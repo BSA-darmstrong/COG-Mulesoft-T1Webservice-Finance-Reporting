@@ -35,3 +35,4 @@ ledger:
   maxAccounts: "50000"
   minPreviousRatio: "0.80"
   allowEmptyPeriods: "false" # no missing/empty balance response becomes zero
+  publishEnabled: "false" # separate gate: publication of a validated run (ledger.enabled alone only stages)
