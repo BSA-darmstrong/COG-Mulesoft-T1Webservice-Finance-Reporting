@@ -4,6 +4,8 @@
 database is unchanged. Migration remains NO-GO until the operator actions below are done and
 explicitly approved. Findings are candidate/observed evidence, not approval.
 
+> **Update 26 Nov 2026:** the DBA inspection confirmed the three legacy tables are empty with no write activity (details and the executable procedure: [database-transition-runbook.md](database-transition-runbook.md)). The "Not known" paragraph below is the earlier state.
+
 ## What is known (read-only evidence, Phase 3) and what is not
 
 Known: `finance.ledger_account`, `finance.ledger_period_balance` and `finance.commitment_snapshot`

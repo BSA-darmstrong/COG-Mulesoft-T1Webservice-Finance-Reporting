@@ -2,7 +2,30 @@
 
 Updated: 26 November 2026 (Australia/Perth). Scope: Phase 3 remediation; no existing-system migration/live source execution.
 
-## Current milestone: Phase 3 remediation (accepted local baseline)
+## Current milestone: database transition readiness (procedure ready; real-copy rehearsal pending)
+
+Updated 26 November 2026, on top of `ceb48f0`. See [docs/database-transition-runbook.md](docs/database-transition-runbook.md).
+
+- **Verified by the DBA (read-only inspection):** PostgreSQL 17.12, `finance_reporting`, `postgres` owns database/schemas;
+  `finance.ledger_account`, `ledger_period_balance`, `commitment_snapshot` exist and are **empty** with no write counters;
+  `finance_writer` is the integration role; Phase 1 data 9,681 jobs / 180 classifications / 11 sync runs; no Phase 2/3 objects;
+  domain constraint CLASSIFICATION/JOB; SSL off. Candidate evidence, not approval.
+- **Decisions proposed (not approved):** retain the legacy tables untouched; keep `postgres` ownership of existing objects;
+  new objects and functions belong to `finance_migration_owner` (a superuser may not own SECURITY DEFINER functions);
+  `finance_reader` is optional and separately approved (`P002`, `db/grants_ledger_reader.sql`, split out of `grants_ledger.sql`).
+- **Added:** `db/validation/fingerprint.sql`, `db/validation/post_migration_assertions.sql`, `db/transition/Backup-FinanceDatabase.ps1`,
+  `Restore-And-Rehearse.ps1`, `TransitionTools.ps1`, `P002_dba_create_reader_role.sql`. Scripts are read-only against the source,
+  refuse ports 5432/5433, use a throwaway scratch cluster and never request or store an administrator password.
+- **Verified (synthetic source shaped like the findings, PostgreSQL 18.6, bounded runs):** `tests/test_restored_copy_rehearsal.py`
+  4 tests pass (backup, restore fidelity, migration, assertions, rollback, tamper refusal, unsafe-parameter guards, change detection;
+  33 s for the full rehearsal); `tests/test_legacy_transition.py` still passes after the grants split. The full offline suite was not re-run.
+- **Test-harness lessons:** `Start-Process -Wait` waits for the descendant server and hangs; `pg_ctl start` must not be read through pipes.
+  Never terminate postgres/pg_ctl/Java by image name; stop a scratch cluster only with `pg_ctl -D <exact dir>`.
+- **Not done / next:** run the rehearsal on the restored real backup (operator, PostgreSQL 17.12 tools: first run on the target
+  version); then a guarded production wrapper; real migration remains NO-GO pending that PASS and explicit approval.
+- **Leftover scratch resource:** `%TEMP%inance-source-t33ejf5k\source-data` (postmaster pid 24332, port 55546) did not stop within 30 s.
+
+## Previous milestone: Phase 3 remediation (accepted local baseline)
 
 Updated 26 November 2026. Supersedes the open P3-01/stage-only statements in the next section.
 

@@ -163,8 +163,11 @@ class LegacyTransitionRehearsal(unittest.TestCase):
         grants = (ROOT / 'db/grants_ledger.sql').read_text().replace('t1_mule_writer', 'finance_writer').replace('finance_powerbi_reader', 'rehearsal_reader')
         grants_file = self.dir / 'grants_ledger_actual_roles.sql'
         grants_file.write_text(grants)
+        self.assertNotIn('GRANT SELECT ON finance.v_ledger', grants)      # reader access is a separately approved file
+        reader_file = self.dir / 'grants_ledger_reader_actual_role.sql'
+        reader_file.write_text((ROOT / 'db/grants_ledger_reader.sql').read_text().replace('finance_reader', 'rehearsal_reader'))
         migrate = [ROOT / 'db/transition/P001_preflight_assertions.sql', ROOT / 'db/migrations/V002__future_ledger_grain.sql',
-                   ROOT / 'db/migrations/V003__ledger_stage_validate_and_controlled_publish.sql', grants_file]
+                   ROOT / 'db/migrations/V003__ledger_stage_validate_and_controlled_publish.sql', grants_file, reader_file]
         self.psql(role='finance_migration_owner', files=migrate)
 
         # 6. Verify: legacy untouched; new objects owned by the dedicated owner; coexistence by name.
