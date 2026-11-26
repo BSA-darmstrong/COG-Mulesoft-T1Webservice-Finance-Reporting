@@ -1,0 +1,59 @@
+id: OBS-FINANCE-BUILD-AND-OFFLINE-TEST-BOUNDARIES
+title: Finance packaging and offline test results have narrower scope than deployed interface reliability
+evidence_class: IMPLEMENTATION_EXAMPLE
+systems:
+- SYS-TECHNOLOGYONE-CIA
+- SYS-TECHNOLOGYONE-FINANCIALS
+interfaces:
+- IFACE-TECHNOLOGYONE-CIANYWHERE-WEBSERVICES
+capabilities: []
+applications: []
+sources:
+- repository: REPO-T1-FINANCE
+  revision: f31f7c5c854f08ace6aa4bc7f5e7e68a9f1fa670
+  path: src/main/resources/log4j2.xml
+  location: Complete configuration; wire DEBUG logger removed
+- repository: REPO-T1-FINANCE
+  revision: f31f7c5c854f08ace6aa4bc7f5e7e68a9f1fa670
+  path: src/main/resources/dw/discovery-candidates.dwl
+  location: Leading newline removed, functional matches expression retained
+- repository: REPO-T1-FINANCE
+  revision: b4192a421c94d1f390686fdf56193954dd87b927
+  path: tests/test_ledger_postgres.py
+  location: 'setUpClass/stop: process output redirection, bounded subprocess calls and disposable cluster
+    cleanup'
+- repository: REPO-T1-FINANCE
+  revision: 95a8244ee0d5b44fae7b1bb8fae13820a3158a36
+  path: DEVELOPMENT-STATE.md
+  location: Recorded successful build, artifact fingerprint and runtime limitations
+summary: The Finance baseline corrected a leading DataWeave blank line caught by its existing test and
+  replaced an incomplete Log4j fragment with a full Console configuration without HTTP wire logging. Mule
+  packaging succeeded while reporting a 4.13.0 packaging framework although the project selects 4.12.4.
+  A disposable Windows PostgreSQL test launcher initially blocked on inherited output pipes; redirecting
+  launcher output allowed the focused suite to complete, with test clusters stopped and removed.
+confidence: HIGH
+authoritative: false
+normative: false
+review_status: NOT_REVIEWED
+limitations:
+- 'Environment: local Windows development and disposable synthetic PostgreSQL; no live T1 request. TechnologyOne
+  version: not applicable. Test date: 2026-11-26 AWST.'
+- 'Expected: 25 focused tests and package build complete, with no residual disposable cluster. Observed:
+  25/25 PASS; Maven BUILD SUCCESS at 14:00:07 AWST in 49.801 seconds; final cluster check found none.'
+- 'Failed approach: initial Windows pg_ctl startup with captured pipes left the runner waiting after server
+  readiness; that temporary server was stopped before correcting launcher I/O. This is a harness lesson,
+  not an endpoint or PostgreSQL financial-data defect.'
+- Package success is not proof of deployment on 4.12.4, runtime DataWeave behaviour, live permissions
+  or sustained reliability. Existing Maven-settings/framework/listener warnings remain recorded at source.
+- The runtime recovery report records an evaluation licence expiring 2026-12-26. Later application health/session
+  results are operator-reported, not established by the isolated runtime recovery test.
+- No credential, ignored IDE setting, session cookie or raw log is included. Financial interpretation
+  is outside this tooling finding and remains with Finance.
+- Proposed source registration and controlled publication remain outstanding; no claim of generalised
+  or supported tooling is made.
+related_debt: []
+related_adrs:
+- ADR-009
+- ADR-011
+- ADR-013
+last_verified: '2026-11-26'

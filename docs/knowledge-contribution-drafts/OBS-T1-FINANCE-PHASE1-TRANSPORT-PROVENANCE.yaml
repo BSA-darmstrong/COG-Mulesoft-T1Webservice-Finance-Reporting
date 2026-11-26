@@ -1,0 +1,62 @@
+id: OBS-T1-FINANCE-PHASE1-TRANSPORT-PROVENANCE
+title: Earlier Finance compact-request and chart discovery observations retain provenance limits
+evidence_class: HISTORICAL_UNVERIFIED
+systems:
+- SYS-TECHNOLOGYONE-CIA
+- SYS-TECHNOLOGYONE-FINANCIALS
+interfaces:
+- IFACE-TECHNOLOGYONE-CIANYWHERE-WEBSERVICES
+capabilities: []
+applications: []
+sources:
+- repository: REPO-T1-FINANCE
+  revision: f31f7c5c854f08ace6aa4bc7f5e7e68a9f1fa670
+  path: docs/source_contract.md
+  location: Original 2026-10-29 discovery and response-sample transcriptions; underlying raw samples not
+    included
+- repository: REPO-T1-FINANCE
+  revision: f31f7c5c854f08ace6aa4bc7f5e7e68a9f1fa670
+  path: src/main/mule/common.xml
+  location: Compact UTF-8 body; request-local development session; no retained cookie jar or redirects
+- repository: REPO-T1-FINANCE
+  revision: 95a8244ee0d5b44fae7b1bb8fae13820a3158a36
+  path: DEVELOPMENT-STATE.md
+  location: Operator-reported 2026-11-26 health/session checks; no repeat during baseline or Phase 2 work
+- repository: REPO-INTEGRATION-KNOWLEDGE
+  revision: bb4b4364ac40738bd139b410d0e756e04ba38c71
+  path: harvested/technologyone/verified-finance-job-discovery.md
+  location: Existing scoped chart/discovery findings; refine only after reconciling chronology
+summary: The Phase 1 source contract transcribes an earlier successful compact 50-item ReadGlAccount request
+  and a pretty-printed equivalent failing WEBSVC0020. It records paged SelectionCode/ListSelectionCodeV2
+  and ChartAccountGL/ListGlAccounts shapes, JOBCHRT2 component-2 Job/JBCLASS index-4 observations, and
+  the known-invalid ListComponents(JOBCHRT2) chart-type request. These are historical scoped observations,
+  not new tests in the Phase 2 milestone.
+confidence: LOW
+authoritative: false
+normative: false
+review_status: NOT_REVIEWED
+limitations:
+- 'Original test date recorded as 2026-10-29; later health/session report dated 2026-11-26 AWST. T1 environment:
+  UNKNOWN in retained invocation evidence; do not assign either TEST or PROD. Invocation TechnologyOne
+  version: UNKNOWN; nearby Analyser versions must not be substituted.'
+- 'Expected from implementation: missing session header returns HTTP 400 without an upstream call. Operator
+  reported successful with/without-session checks; exact statuses are not independently retained. Earlier
+  transcription reports compact 50-item chart read success and pretty-printed WEBSVC0020 failure. Original
+  raw evidence/deployed revision is unavailable.'
+- The cited integration commit versions the transcription and implementation, not proof of which revision
+  performed the original calls. Review provenance before publishing as estate-observed or integration-verified
+  behaviour.
+- A successful batch of 50 is not a maximum batch limit and must not be transferred to ledger balance
+  APIs. Pagination fields do not prove full source coverage.
+- Session authentication is development-only evidence; no unattended Basic/OAuth permission is established.
+  No cookies, account identifiers or business payloads are copied.
+- Do not repeat the known-invalid ListComponents request against the GL chart. Successful calls do not
+  verify underlying SQL lineage or classification interchangeability.
+- Financial interpretation remains subject to Finance acceptance. This draft needs original-environment/revision
+  confirmation or explicit acceptance as historical evidence.
+related_debt: []
+related_adrs:
+- ADR-006
+- ADR-008
+- ADR-013
+last_verified: '2026-11-26'

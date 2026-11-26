@@ -1,0 +1,76 @@
+id: OBS-FINANCE-PAIRED-LEDGER-RELIABILITY
+title: Finance paired-ledger publication invariants exercised in disposable PostgreSQL
+evidence_class: IMPLEMENTATION_EXAMPLE
+systems:
+- SYS-TECHNOLOGYONE-CIA
+- SYS-TECHNOLOGYONE-FINANCIALS
+interfaces:
+- IFACE-TECHNOLOGYONE-CIANYWHERE-WEBSERVICES
+capabilities: []
+applications: []
+sources:
+- repository: REPO-T1-FINANCE
+  revision: 9eca9265d3c106f75508bf35adac41ce4b6ad631
+  path: db/migrations/V002__future_ledger_grain.sql
+  location: ledger_accounts, ledger_balances, ledger_publish and immutable snapshot triggers
+- repository: REPO-T1-FINANCE
+  revision: b4192a421c94d1f390686fdf56193954dd87b927
+  path: tests/test_ledger_postgres.py
+  location: 16 disposable-cluster tests; including concurrent replay, partial pairs, stale runs, precision
+    and permissions
+- repository: REPO-T1-FINANCE
+  revision: b4192a421c94d1f390686fdf56193954dd87b927
+  path: tests/fixtures/ledger-balances.json
+  location: Synthetic values only; period and sequence deliberately differ
+- repository: REPO-T1-FINANCE
+  revision: b4192a421c94d1f390686fdf56193954dd87b927
+  path: src/main/mule/ledger.xml
+  location: Disabled manual orchestration using the existing adapter
+- repository: REPO-T1-FINANCE
+  revision: 95a8244ee0d5b44fae7b1bb8fae13820a3158a36
+  path: DEVELOPMENT-STATE.md
+  location: 'Phase 2 validation: full 25-test suite PASS, 47.041 seconds'
+- repository: REPO-INTEGRATION-KNOWLEDGE
+  revision: bb4b4364ac40738bd139b410d0e756e04ba38c71
+  path: harvested/technologyone/openapi/specs/ledger/periodbalancesbyledgername.openapi.json
+  location: Existing request/response contract; documentation only
+- repository: REPO-INTEGRATION-KNOWLEDGE
+  revision: bb4b4364ac40738bd139b410d0e756e04ba38c71
+  path: harvested/technologyone/openapi/specs/ledger/listaccountsbyledgername.openapi.json
+  location: Existing enumeration contract; documentation only
+summary: The Finance implementation seals A/I account manifests, correlates balance responses by ledger/internal
+  account, rejects incomplete or stale runs, publishes actuals and amended budgets atomically, and retains
+  immutable facts and copied job context. Executed synthetic PostgreSQL tests verify these application-local
+  invariants and reporting/writer restrictions. Exact signed high-precision numeric values are preserved
+  in the tested database path.
+confidence: HIGH
+authoritative: false
+normative: false
+review_status: NOT_REVIEWED
+limitations:
+- 'Environment: disposable local PostgreSQL 18.6, synthetic data only; not City T1 TEST or PROD. Test
+  date: 2026-11-26 AWST. TechnologyOne version: not applicable; no T1 process or endpoint invoked.'
+- 'Expected: complete pair publishes once, all source numeric values preserved, incomplete/duplicate/mismatched/stale
+  inputs rejected, immutable history and restricted access. Observed: all 16 PostgreSQL tests passed;
+  full suite 25/25 passed.'
+- Verification is integration-local database execution, not live endpoint verification, deployed Mule
+  numeric-transport verification or repeated operational reliability.
+- Exact stage-function replay is supported; manual HTTP retry creates a new run. Successful old-generation
+  replay does not move a newer pointer backwards.
+- Manifest completeness is relative to returned account identities. Undocumented source truncation/security
+  filtering, API batch limits and empty response semantics remain unverified.
+- A/I enumeration and balance requests are linked to the existing Ledger/ListAccountsByLedgerName and
+  Ledger/PeriodBalancesByLedgerName definitions; no pagination fields are added.
+- Related Analysers are GL Period Balances (89d4511e-18b3-45a1-acaa-6d3c6fbfd6ef) and Ledger Account Balances
+  (9d48e08b-33cc-4476-843a-9f3ddf13e935). Those UUIDs are metadata references, not verified API dependencies.
+- Financial interpretation remains subject to Finance acceptance. No sign transformations, expenditure
+  exclusions or inferred financial years are asserted.
+- REPO-T1-FINANCE is a proposed source identity pending registration and source-commit availability. No
+  shared capability/pattern promotion or supported-asset claim is proposed.
+related_debt: []
+related_adrs:
+- ADR-003
+- ADR-004
+- ADR-008
+- ADR-013
+last_verified: '2026-11-26'

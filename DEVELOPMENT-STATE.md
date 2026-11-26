@@ -262,3 +262,16 @@ There are no outstanding blockers to the delivered offline technical foundation.
 Existing-system migration/deployment/live verification require separate execution
 authorisation. Source-specific assumptions above require targeted tests before
 technical live acceptance; Finance business questions remain in their own register.
+
+## Continuous knowledge contribution
+
+Maintain [the contribution register](docs/knowledge-contributions.md) incrementally
+throughout development, including retrospective Phase 1 provenance limits and
+Phase 2 executed test findings. Observation/source-registration drafts follow the
+City learning-plane format in `docs/knowledge-contribution-drafts/`. At every
+accepted milestone report new/strengthened findings, evidence, publication readiness,
+actual destination commits/PRs and blockers. No knowledge contribution has been
+published; the separate publication step must target the shared City repository.
+Do not change/push that repository under current authorisation. Publication and
+Finance acceptance remain independent of technical development. No endpoint test
+or offline test automatically upgrades database lineage or operational reliability.

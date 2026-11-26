@@ -1,0 +1,15 @@
+repositories:
+- id: REPO-T1-FINANCE
+  name: TechnologyOne Finance Reporting
+  canonical_repository_url: https://github.com/BSA-darmstrong/COG-Mulesoft-T1Webservice-Finance-Reporting.git
+  default_branch: null
+  local_workspace_key: t1_finance_reporting
+  purpose: Application-local Finance interface and paired-publication evidence; not a supported reusable
+    asset.
+  status: LOCAL_SOURCE_OBSERVED
+  assessed_revision: b4192a421c94d1f390686fdf56193954dd87b927
+  assessed_branch: main
+  assessed_at: '2026-11-26'
+  revision_evidence: COMMITTED_LOCAL_SOURCE
+  working_tree_evidence: Implementation commits clean at accepted milestone; remote availability not established.
+  deployed_revision_status: NOT_PROVEN

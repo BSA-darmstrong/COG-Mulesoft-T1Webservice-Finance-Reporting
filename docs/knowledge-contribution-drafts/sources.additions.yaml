@@ -1,0 +1,38 @@
+sources:
+- id: SRC-T1-FINANCE-IMPLEMENTATION-20261126
+  title: Finance Phase 1 and paired-ledger implementation evidence
+  source_type: GITHUB_REPOSITORY
+  canonical_location: https://github.com/BSA-darmstrong/COG-Mulesoft-T1Webservice-Finance-Reporting.git
+  repository_id: REPO-T1-FINANCE
+  systems:
+  - SYS-TECHNOLOGYONE-CIA
+  - SYS-TECHNOLOGYONE-FINANCIALS
+  interfaces:
+  - IFACE-TECHNOLOGYONE-CIANYWHERE-WEBSERVICES
+  topics:
+  - Finance
+  - paired publication
+  - source integrity
+  - offline tests
+  authority_class: IMPLEMENTATION_EXAMPLE
+  access_classification: CITY_INTERNAL
+  status: ACTIVE
+  version_or_revision: b4192a421c94d1f390686fdf56193954dd87b927
+  last_checked: '2026-11-26'
+  last_ingested: null
+  refresh_mode: MANUAL
+  derived_observations:
+  - OBS-FINANCE-PAIRED-LEDGER-RELIABILITY
+  - OBS-FINANCE-BUILD-AND-OFFLINE-TEST-BOUNDARIES
+  - OBS-T1-FINANCE-PHASE1-TRANSPORT-PROVENANCE
+  derived_capabilities: []
+  knowledge_pack_links: []
+  notes:
+  - 'DRAFT ADDITION ONLY: merge into the existing source registry after reconciling IDs and making the
+    cited commits available through an authorised source publication route.'
+  - Configured remote URL was read locally with user-info removed. It does not prove remote commit availability
+    or sharing permissions.
+  - Source registration records provenance, not source authority, Finance acceptance or production readiness.
+    Historical/transcribed claims retain their lower confidence.
+  - Do not include local workspace mappings, credentials, cookies, actual financial values or unrestricted
+    production payloads.
