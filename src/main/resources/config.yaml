@@ -22,3 +22,16 @@ sync:
   jobBatchSize: "50"
   maxRetries: "2"
   retryDelayMs: "2500"
+
+# Phase 2 is manual and disabled until a separately approved migration/live test.
+ledger:
+  enabled: "false"
+  sourceEnvironment: "UNCONFIGURED" # set TEST or PROD to match the approved target
+  financialYear: "" # explicit optional label; never inferred from ledger names
+  actualLedger: "27JLACT"
+  budgetLedger: "27JLBUDA"
+  batchSize: "10" # local safety setting, not a vendor batch-size guarantee
+  minAccounts: "1"
+  maxAccounts: "50000"
+  minPreviousRatio: "0.80"
+  allowEmptyPeriods: "false" # no missing/empty balance response becomes zero

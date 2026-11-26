@@ -13,10 +13,23 @@ EE = '{http://www.mulesoft.org/schema/mule/ee/core}'
 
 class ScaffoldTest(unittest.TestCase):
     def test_xml_all_parse(self):
-        self.assertEqual(len(XMLS), 3)
+        self.assertEqual({p.name for p in XMLS}, set(json.loads((ROOT / 'mule-artifact.json').read_text())['configs']))
         for path in XMLS:
             with self.subTest(file=path.name):
                 ET.parse(path)
+
+    def test_ledger_trigger_disabled_and_guarded(self):
+        root = ET.parse(ROOT / 'src/main/mule/ledger.xml').getroot()
+        self.assertFalse(list(root.iter(CORE+'scheduler')))
+        flow = next(e for e in root if e.attrib.get('name') == 'manual-sync-ledgers')
+        choice = flow.find(CORE+'choice')
+        guards = choice.findall(CORE+'when')
+        self.assertIn("ledger.enabled", guards[0].attrib['expression'])
+        self.assertIn("x-t1-session", guards[1].attrib['expression'])
+        for guard in guards:
+            self.assertFalse(list(guard.iter(CORE+'flow-ref')))
+            self.assertFalse(list(guard.iter('{http://www.mulesoft.org/schema/mule/db}select')))
+        self.assertRegex((ROOT / 'src/main/resources/config.yaml').read_text(), r'ledger:\s+enabled: "false"')
 
     def test_flow_references_resolve_and_acyclic(self):
         documents = [ET.parse(x).getroot() for x in XMLS]

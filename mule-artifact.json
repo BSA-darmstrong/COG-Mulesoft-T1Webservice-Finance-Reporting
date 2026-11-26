@@ -5,14 +5,15 @@
   "configs": [
     "common.xml",
     "classifications.xml",
-    "jobs.xml"
+    "jobs.xml",
+    "ledger.xml"
   ],
   "supportedJavaVersions": [
     "17"
   ],
   "secureProperties": [],
   "classLoaderModelLoaderDescriptor": {
-  "id": "mule",
+    "id": "mule",
     "attributes": {
       "exportedResources": [
         "/config.yaml",
