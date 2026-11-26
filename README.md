@@ -1,9 +1,16 @@
 # TechnologyOne Finance Sync — Mule 4 / PostgreSQL
 
-**Release:** Phase 1 implementation scaffold (2026-10-29). This is a real Mule
-source project, database migrations and test plan, **not a built/deployed Mule
-application**. No TechnologyOne calls or PostgreSQL migrations were executed in
-this environment.
+**Release:** Phase 1 local development baseline (26 November 2026). The application
+is operational on Mule Enterprise 4.12.4 with Java 17. Operator-supplied checks
+confirm HTTP 200 / UP / database REACHABLE at `/internal/health`, successful
+session-test behaviour with and without temporary authentication, and 9,681 jobs
+plus 180 classifications in PostgreSQL `finance_reporting` on CHASM:5433.
+These observations were not repeated during baseline acceptance.
+
+See [DEVELOPMENT-STATE.md](DEVELOPMENT-STATE.md) for validation results, evidence
+revisions, operational risks and the accepted Phase 2 plan. Ledger ingestion is
+not implemented; V002 remains an unapplied design proposal. The replacement
+evaluation licence expires **26 December 2026**.
 
 ## What this first increment implements
 
@@ -21,25 +28,29 @@ this environment.
 
 ## Source details
 
-The three existing TechnologyOne endpoints, response fields, source confidence,
-mask and test results are in `docs/source_contract.md`. No API rediscovery or
-new T1 services are required. The project has **NOT** been validated against the
-raw 192-file OpenAPI ZIP in Studio because that Library ZIP could not be
-materialized here; live response examples and project discovery notes were used.
+The three Phase 1 endpoints, response fields, source confidence, account mask
+and earlier test results are in `docs/source_contract.md`. That document records
+the original scaffold provenance. The accepted knowledge-driven assessment and
+its exact evidence revisions are recorded in [DEVELOPMENT-STATE.md](DEVELOPMENT-STATE.md).
+Phase 2 source choices remain subject to targeted financial verification;
+metadata and OpenAPI availability do not establish live permissions or completeness.
 
 For the Windows 11 local demonstration, follow `docs/local_postgres_setup.md`
 (PostgreSQL 18.6 and two separate login roles).
 
 ## 1. Database provisioning
 
-Use an approved PostgreSQL database / account. A DBA should run in order:
+For a new environment, use an approved PostgreSQL database/account. A DBA may
+apply V001 after review; the existing local database is already operational.
+Do not rerun provisioning against it as an acceptance check.
 
 ```bash
 psql -X -v ON_ERROR_STOP=1 -h YOUR_PG_HOST -U YOUR_DBA_USER -d YOUR_DB \
   -f db/migrations/V001__finance_foundation.sql
-psql -X -v ON_ERROR_STOP=1 -h YOUR_PG_HOST -U YOUR_DBA_USER -d YOUR_DB \
-  -f db/migrations/V002__future_ledger_grain.sql
 ```
+
+**Do not apply V002:** it requires the accepted Phase 2 amendments and separate
+approval before implementation or migration.
 
 Run `db/grants_example.sql` **only after** creating the separately managed
 roles `t1_mule_writer` and `finance_powerbi_reader`. Do not run DB migrations
@@ -51,8 +62,9 @@ process (Flyway/Liquibase is a future improvement).
 Use **File → Import → Maven → Existing Maven Projects** and select the
 unzipped root directory. Target Mule runtime 4.12 / Java 17 (adjust versions
 in `pom.xml` and `mule-artifact.json` as required by your provisioned runtime).
-Verify connectors and classloader before deployment; no Maven tooling or
-Mule runtime were available in the generation environment to compile it.
+The local project selects Mule 4.12.4; Java 17 and Maven 3.9.9 are available.
+Verify connectors and classloader on any new deployment target. Local packaging
+and offline test results are recorded in DEVELOPMENT-STATE.md.
 
 Maven dependencies: HTTP Connector 1.12.0, DB Connector 1.16.6,
 PostgreSQL JDBC 42.7.14, Mule Maven plugin 4.10.3. These are version-pinned
@@ -68,6 +80,13 @@ for reproducibility but can be aligned with your platform's approved BOM.
 | `T1_BASE_PATH` | CiAnywhere prefix before `/Api/T1/WS/v1/...`, typically `/T1Prod/CiAnywhere/Web/T1PROD` |
 | `x-t1-session` request header | Temporary TechnologyOne Cookie header for an authorised manual sync request; never store or log it |
 | `PG_HOST`, `PG_PORT`, `PG_DATABASE`, `PG_WRITER_USERNAME`, `PG_WRITER_PASSWORD` | PostgreSQL writer connection |
+
+Tracked `.vscode/launch.json` uses `${config:mule.runtime.defaultArguments}` and
+contains no credential literals. Current ignored `.vscode/settings.json` supplies
+local runtime arguments, including a literal database password. This preserves
+the working development configuration but leaves process-argument and diagnostic
+exposure risk. Do not commit or share that file; an approved protected secret
+mechanism remains outstanding.
 
 Configured in `config.yaml`: `sync.jobBatchSize=50`,
 `sync.pageSize=100`, `sync.maxPages=300`,
@@ -135,8 +154,9 @@ FROM ops.sync_run ORDER BY started_at DESC LIMIT 20;
    with a development/mock source (see `docs/acceptance_tests.md`).
 4. Confirm PostgreSQL role permissions, TLS, alerting and operational
    monitoring. Adjust `ops.sync_policy` floors to the reconciled baseline.
-5. Add scheduled triggering with an asynchronous run coordinator and expand
-   to active/inactive ledger account and period-balance extraction.
+5. Follow the accepted Phase 2 plan in DEVELOPMENT-STATE.md after separate
+   authorisation. Ledger implementation, migration and scheduling are outside
+   the Phase 1 acceptance milestone.
 
 ## Failure policy
 

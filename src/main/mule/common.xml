@@ -42,8 +42,6 @@
                 <raise-error type="T1:SESSION_REQUIRED" description="Temporary TechnologyOne session missing"/>
             </when>
         </choice>
-        <set-variable variableName="requestBody"
-                      value="#[write(vars.requestObject, 'application/json', {indent: false})]"/>
         <until-successful maxRetries="${sync.maxRetries}" millisBetweenRetries="${sync.retryDelayMs}">
 
             <http:request config-ref="t1_session_http"
@@ -52,7 +50,7 @@
                         path="#[p('t1.basePath') ++ vars.endpoint]"
                         responseTimeout="${t1.timeoutMs}"
                         outputMimeType="application/json">
-                <http:body>#[vars.requestBody as Binary {encoding: 'UTF-8'}]</http:body>
+                <http:body>#[write(vars.requestObject, 'application/json', {indent: false}) as Binary {encoding: 'UTF-8'}]</http:body>
                 <http:headers>#[{
                     'Content-Type': 'application/json',
                     'Accept': 'application/json',

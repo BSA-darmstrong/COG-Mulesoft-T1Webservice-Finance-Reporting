@@ -6,8 +6,6 @@
         </Console>
     </Appenders>
     <Loggers>
-        <AsyncLogger name="org.mule.service.http.impl.service.HttpMessageLogger.http.requester.t1_session_http"
-                     level="DEBUG"/>
         <AsyncRoot level="INFO">
             <AppenderRef ref="Console"/>
         </AsyncRoot>

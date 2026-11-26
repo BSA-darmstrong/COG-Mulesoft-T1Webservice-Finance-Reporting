@@ -1,4 +1,3 @@
-
 {
   "version": "0.2.0",
   "configurations": [
@@ -8,22 +7,14 @@
       "name": "Run Mule Application",
       "noDebug": true,
       "mule.projects": ["${workspaceFolder}"],
-      "mule.runtime.args": "${config:mule.runtime.defaultArguments} -M-DPG_WRITER_PASSWORD=${input:pgPassword}"
+      "mule.runtime.args": "${config:mule.runtime.defaultArguments}"
     },
     {
       "type": "mule-xml-debugger",
       "request": "launch",
       "name": "Debug Mule Application",
       "mule.projects": ["${workspaceFolder}"],
-      "mule.runtime.args": "${config:mule.runtime.defaultArguments} -M-DPG_WRITER_PASSWORD=${input:pgPassword}"
-    }
-  ],
-  "inputs": [
-    {
-      "id": "pgPassword",
-      "type": "promptString",
-      "description": "Enter PostgreSQL finance_writer password",
-      "password": true
+      "mule.runtime.args": "${config:mule.runtime.defaultArguments}"
     }
   ]
 }
