@@ -6,9 +6,9 @@ Updated: 26 November 2026 (Australia/Perth). Scope: Phase 1 baseline acceptance.
 
 - Starting baseline: `main`, `b61f0de2031d8901aa38f6ce97d714e7e0c8a900`.
 - Runtime recovery commit: `9942beb432718a2dd9f57dcd1bcd16a10e7d51a4` (selects Mule Enterprise 4.12.4).
-- The Phase 1 acceptance commit containing this document records the remaining
-  approved baseline changes; resolve its exact hash from Git rather than a
-  self-referential hash inside this file. Commits remain local pending review.
+- Phase 1 acceptance commit: `f31f7c5c854f08ace6aa4bc7f5e7e68a9f1fa670`.
+  Later documentation clarifications do not change the packaged baseline.
+  Commits remain local pending review.
 - Preserve compact JSON serialisation directly into the UTF-8 HTTP body and the
   working DataWeave `matches(...)` job-pattern implementation.
 - Remove the leading DataWeave blank line and temporary classification request
@@ -21,8 +21,20 @@ Updated: 26 November 2026 (Australia/Perth). Scope: Phase 1 baseline acceptance.
   performed during this acceptance work. The City knowledge repository is unchanged.
 
 The user accepted the knowledge-driven financial source assessment and proposed
-ledger architecture as the basis for subsequent Phase 2 work, subject to targeted
-financial verification. This does not authorise implementation or establish a
+ledger architecture as the basis for subsequent Phase 2 work. Finance owns financial
+accuracy, business interpretation and formal business acceptance. Finance input,
+reporting-rule confirmation and financial reconciliation sign-off are not
+prerequisites for technical development or testing. Business Systems owns source
+retrieval completeness, source-to-target integrity, API-contract implementation,
+staging/publication reliability, traceability, immutable snapshots and technical
+correctness of transformations/calculations.
+
+Unconfirmed semantics require preserved source values, explicit assumptions and
+configurable business transformations where practical. Do not silently exclude,
+reinterpret or modify financial values. Track Finance questions and eventual UAT
+in [Finance acceptance requirements](docs/finance-acceptance-requirements.md).
+Financial sign-off gates formal business acceptance and operational reliance.
+This clarification does not authorise Phase 2 implementation or establish a
 verified API-to-database mapping, supported Exchange asset or production approval.
 
 ## Operational evidence supplied by the operator
@@ -154,8 +166,10 @@ No knowledge-repository edits, reharvesting or remote pushes are part of this ta
 
 ## Accepted Phase 2 plan: pending separate authorisation
 
-1. Confirm 27JLACT/27JLBUDA ledger-to-chart/year/calendar configuration and Finance
-   sign, exclusion, reconciliation and snapshot-retention rules.
+1. Establish evidenced 27JLACT/27JLBUDA source identities and ledger-to-chart/year/
+   calendar metadata. Preserve unresolved values/mappings explicitly; proceed with
+   source-preserving development and technical testing while Finance questions
+   remain open in the separate acceptance register.
 2. Verify internal/external identity round trips, A/I and zero-balance completeness,
    opening/adjustment periods, cumulative-vs-movement semantics and amount sets.
 3. Retain ledger enumeration plus bounded compact batched period balances. The
@@ -165,16 +179,32 @@ No knowledge-repository edits, reharvesting or remote pushes are part of this ta
    account manifests, immutable account-period snapshots, frozen/pinned dimensions,
    paired actual/budget publication, stale-run rejection, audit and view-only grants.
 5. Implement only job actuals and amended budgets using the existing adapter and
-   transactional publication approach. Confirm treatment of Balance2/Debit2/Credit2;
-   derive movement only after verifying period/opening rules. Preserve source signs.
+   transactional publication approach. Preserve source amount sets and signs.
+   Keep provisional derived calculations explicit and business rules configurable
+   where practical; test technical calculations independently of Finance approval.
 6. Test identity correlation, omissions/duplicates, precision, replay, partial runs,
-   rollback, stale publication, historical immutability and database permissions;
-   reconcile to a Finance-approved report at a matched cutoff before a manual load.
+   rollback, stale publication, historical immutability and database permissions.
+   Source-to-target reconciliation is Business Systems' responsibility. Finance
+   separately reconciles business reporting outcomes through UAT; its sign-off
+   does not gate technical development, testing or authorised technical loads.
 
 No alternative inspected has an evidenced Finance bulk balance contract that
 justifies replacing this approach. Further harvesting is warranted only for a
 material demonstrated gap. Commitments, general-ledger ingestion, Power BI
 redesign and scheduling are outside the current milestone.
+
+## Technical blockers versus Finance acceptance
+
+A missing usable source contract or authorised source access, an unresolved
+identity that prevents deterministic mapping, or failed integrity/completeness
+checks can block the affected live test or publication. They do not automatically
+block independent development or mock testing. Never label an unsafe/incomplete
+extract technically accepted merely because business acceptance is deferred.
+
+Open sign conventions, expenditure exclusions, classification interpretation,
+report comparisons and Finance tolerances are Finance acceptance requirements,
+not development blockers. Preserve raw values and document provisional mappings.
+Current Phase 2 inactivity is an authorisation/scope boundary, not a Finance gate.
 
 ## Operator acceptance checks
 

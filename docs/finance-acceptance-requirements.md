@@ -1,0 +1,96 @@
+# Finance acceptance requirements
+
+Updated: 26 November 2026 (Australia/Perth). Status: open handover register;
+no Finance financial acceptance is implied. This document records the programme
+ownership clarification within Phase 1; it does not authorise Phase 2 work.
+
+## Ownership and gates
+
+Finance validates and accepts financial accuracy, business interpretation and
+fitness of the reports for operational reliance. Financial sign-off gates formal
+business acceptance and operational reliance, not development or technical testing.
+Finance input, reconciliation sign-off and reporting-rule confirmation must not
+be prerequisites for technical development.
+
+Business Systems owns accurate/complete source retrieval, source-to-target
+integrity, documented API-contract implementation, reliable staging/validation/
+publication, traceability, immutable snapshots and technical correctness of
+transformations/reporting calculations. Business Systems must investigate missing,
+duplicated, altered or incorrectly calculated data; those are not deferred to Finance.
+
+## Development rules while business interpretation is open
+
+- Preserve original retrieved financial values, signs, account identities, period
+  identifiers and amount sets within the agreed source-data scope. Retain technical
+  provenance; this does not require retaining complete sensitive HTTP payloads.
+- Document assumptions and uncertainty alongside the source evidence. Keep source
+  values distinguishable from provisional derived calculations.
+- Make business-specific transformations configurable where practical; version the
+  applied configuration with each snapshot so results can be reproduced.
+- Do not silently filter expenditure, reverse signs, choose an amount basis, treat
+  missing rows as zero, infer a financial year or overwrite historical values.
+- Continue independent technical development and mock/integrity testing. Restrict
+  only the specific action whose technical prerequisites are missing or unsafe.
+- Clearly distinguish technically validated snapshots from Finance-accepted reporting.
+
+## Questions, assumptions, evidence and proposed UAT
+
+All entries below remain OPEN unless a dated decision and evidence are recorded.
+The proposed activities are future handover work, not completed tests or prerequisites
+for developing the technical pipeline.
+
+| ID | Finance acceptance requirement | Current evidence / explicit assumption | Proposed Finance UAT |
+| --- | --- | --- | --- |
+| FIN-01 | Confirm actual/amended-budget ledger interpretation and year/calendar meaning. | 27JLACT/27JLBUDA are accepted source candidates. No business year inferred from the name. API balance response has no financial-year field. | Compare ledger labels and opening/closing/adjustment periods with the intended reporting year. |
+| FIN-02 | Accept cumulative balances, period movements and opening-balance presentation. | Earlier POC supports cumulative treatment; schema alone does not settle all period semantics. Retain Balance, Period and PeriodSequenceNumber. Derived movement remains explicit/provisional until supported. | Compare consecutive periods, opening balance, year end and adjustment periods to a trusted Finance report. |
+| FIN-03 | Accept debit/credit/sign and reversal presentation. | Preserve source Balance/Debit/Credit and the second amount set. No automatic sign reversal. | Trace positive expenditure, credits, corrections and reversals; confirm displayed totals and variance direction. |
+| FIN-04 | Confirm expenditure population and treatment of funding transfers or other non-expenditure naturals. | No silent exclusions. Natural/function component business meanings remain unconfirmed. | Review included account population and document any requested configurable exclusions with examples. |
+| FIN-05 | Accept job/account classification interpretation and aggregation. | JOBCHRT2 component 2 is observed as Job; JBCLASS reporting index 4 is observed. Chart, ledger-description and transaction classification contexts are not assumed equivalent. | Compare representative jobs/accounts, inactive/unclassified records and any classification changes; confirm drill-up totals and handling of exceptions. |
+| FIN-06 | Confirm reporting amount basis, precision and units. | API exposes Balance2/Debit2/Credit2 and Units1/Units2. Preserve supported source values rather than silently select or discard an amount basis. | Compare both amount sets and units where populated; agree reporting basis and rounding presentation. |
+| FIN-07 | Accept amended-budget and historical snapshot presentation. | Technical plan preserves immutable snapshots and records applied mapping/configuration versions. Finance has not selected a business comparison convention. | Compare before/after budget amendments; confirm prior snapshots and their classifications remain reproducible. |
+| FIN-08 | Agree reconciliation report, cutoff, scope and financial acceptance tolerances. | Existing 9,681 jobs/180 classifications are operator observations, not financial sign-off. Source and target comparisons must use matching scope/cutoff. | Finance supplies/selects reference reports and assesses job/account/period totals, exceptions and explanations. |
+
+## Reconciliation and handover package
+
+Business Systems supplies technical evidence independently of Finance sign-off:
+request/response identity correlation, source and staged/published counts, duplicate
+and missing-record checks, exact value/precision comparisons, calculation fixtures,
+run IDs, source/environment/contract revisions, extraction windows, configuration
+versions and snapshot identifiers. Failed technical checks prevent the affected
+publication; count floors alone do not establish completeness.
+
+Finance assesses financial meaning and reporting outcomes using the same identified
+snapshot, cutoff, ledger/account population and period scope. Record comparison
+results, differences and explanations separately from technical integrity results.
+If Finance identifies a technical defect, return it to Business Systems for correction.
+
+For each UAT activity record: owner, environment, snapshot/run, expected result,
+actual result, supporting evidence, exception/defect and Finance decision/date.
+Do not invent acceptance thresholds or record approval on Finance's behalf.
+No UAT or financial sign-off has been performed by this development agent.
+
+## Technical blockers and scope boundaries
+
+Examples of genuine technical blockers are unavailable authorised source access
+for a live test, an unusable contract, ambiguous identity preventing deterministic
+mapping, or failed completeness/value-integrity checks for publication. Limit the
+block to the affected operation and continue independent work where safe.
+Unconfirmed business signs, exclusions, interpretations and Finance reconciliation
+acceptance are not technical blockers. Preserve the source representation and
+expose assumptions while progressing authorised development.
+
+Phase 2 implementation, V002 changes/migration, live T1 calls and database writes
+remain outside the currently authorised Phase 1 milestone. This restriction is
+independent of Finance acceptance.
+
+## Supporting evidence and future updates
+
+Use the exact shared/local knowledge revisions, inventory hashes, source-definition
+identities and API contract paths in [DEVELOPMENT-STATE.md](../DEVELOPMENT-STATE.md#evidence-revisions-reuse-these-before-repeating-discovery).
+The [Phase 1 source contract](source_contract.md) records earlier scoped chart/job
+observations. Keep TEST and PROD evidence separate; metadata joins and similar
+field names do not verify API-to-database lineage.
+
+Maintain this register during subsequent authorised development. Add dated Finance
+decisions and evidence without silently replacing original assumptions; identify
+which configuration/calculation version and snapshots each decision affects.
