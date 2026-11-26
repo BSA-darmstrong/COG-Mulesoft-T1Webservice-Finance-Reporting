@@ -1,8 +1,8 @@
 # Finance acceptance requirements
 
 Updated: 26 November 2026 (Australia/Perth). Status: open handover register;
-no Finance financial acceptance is implied. This document records the programme
-ownership clarification within Phase 1; it does not authorise Phase 2 work.
+no Finance financial acceptance is implied. Phase 2 technical implementation/offline testing is now authorised and implemented;
+existing-system migration and live execution remain separately gated.
 
 ## Ownership and gates
 
@@ -79,9 +79,10 @@ Unconfirmed business signs, exclusions, interpretations and Finance reconciliati
 acceptance are not technical blockers. Preserve the source representation and
 expose assumptions while progressing authorised development.
 
-Phase 2 implementation, V002 changes/migration, live T1 calls and database writes
-remain outside the currently authorised Phase 1 milestone. This restriction is
-independent of Finance acceptance.
+Phase 2 implementation and offline testing, including revised V002 in a disposable
+cluster, are authorised. Applying V002 to the existing Finance database, live T1
+calls and live sync triggers remain outside the execution authorisation.
+This restriction is independent of Finance acceptance.
 
 ## Supporting evidence and future updates
 
@@ -94,3 +95,23 @@ field names do not verify API-to-database lineage.
 Maintain this register during subsequent authorised development. Add dated Finance
 decisions and evidence without silently replacing original assumptions; identify
 which configuration/calculation version and snapshots each decision affects.
+
+## Phase 2 technical handover evidence
+
+The source-preserving implementation now has disabled manual pair orchestration,
+sealed account manifests, complete-response checks, exact numeric staging, immutable
+snapshots and atomic actual/amended-budget publication. Sixteen disposable PostgreSQL
+tests exercise the migration and grants, including reordering, omission, replay,
+failure of either ledger, stale-run rejection and frozen job context. These are
+technical tests, not Finance financial acceptance or live-source completeness evidence.
+
+Year labels remain optional/unverified; raw components have no invented natural/
+function semantics. Existing job context is a frozen candidate mapping, not a claim
+that ledger/transaction classifications are interchangeable. No financial amount set
+is discarded, no sign transformation/expenditure exclusion is applied, and empty
+responses never silently become zero. FIN-01 through FIN-08 remain OPEN.
+
+Use [the controlled testing procedure](phase2-migration-and-live-tests.md) for
+technical source validation, then record Finance UAT results against identified
+snapshot/configuration versions. No business-rule sign-off is needed to continue
+independent authorised technical work.

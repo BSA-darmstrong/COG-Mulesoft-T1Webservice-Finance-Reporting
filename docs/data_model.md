@@ -41,14 +41,24 @@ reconciling the actual population. `publish_*` functions perform the entire
 upsert inside one database transaction; a failed or partial Mule run cannot
 publish a subset.
 
-## Future tables (V002; not populated in this release)
+## Phase 2 (revised V002; not applied to the existing Finance DB)
 
-* `finance.ledger_account`: ledger + internal account number, with chart/job/
-  natural/function to keep detail-grain intact.
-* `finance.ledger_period_balance`: ledger + account + FY + period sequence;
-  `cumulative_balance` is cumulative, NOT to be summed over months.
-* `finance.commitment_snapshot`: temporal snapshots of outstanding amounts.
+`ops.ledger_run` records a database-issued generation order, source environment,
+explicit optional year label and per-run technical policy. Each ledger requires A/I
+`stage.ledger_enumeration` receipts, which seal its `stage.ledger_account` manifest.
+`stage.ledger_balance_receipt` tracks every expected account, including explicitly
+allowed empty responses. `stage.ledger_period_balance` retains source period,
+sequence, all six amounts and both units as exact unrestricted PostgreSQL numeric.
 
-FY26/27 source ledgers include `27JLACT`, `27JLBUDA`, and `27JLBUD`; future
-load design must cover both active/inactive ledger accounts, budget/actual
-separately, and distinguish funding-transfer naturals from expenditure.
+`finance.ledger_publish(uuid)` validates both 27JLACT and 27JLBUDA, rejects stale or
+incomplete runs and atomically inserts `finance.ledger_generation`,
+`finance.ledger_snapshot_account` and `finance.ledger_snapshot_balance`, then moves
+`finance.ledger_current` for that source environment. Snapshot updates/deletes/
+truncation are prohibited; writer ingestion uses restricted functions, not direct
+snapshot DML. Job/classification context is copied into each generation.
+
+Views `finance.v_ledger_current` / `finance.v_ledger_history` retain ledger role,
+source identities, raw components, periods, signed values, optional year label and
+frozen candidate job context. They do not sum periods, infer financial years,
+exclude account categories or reverse signs. No commitment objects are created.
+See [the implemented contract and proposed procedure](phase2-migration-and-live-tests.md).

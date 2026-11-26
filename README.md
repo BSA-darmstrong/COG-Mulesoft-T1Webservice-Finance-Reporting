@@ -1,6 +1,6 @@
 # TechnologyOne Finance Sync — Mule 4 / PostgreSQL
 
-**Release:** Phase 1 local development baseline (26 November 2026). The application
+**Release:** Phase 2 technical foundation (26 November 2026), offline validated. The Phase 1 application
 is operational on Mule Enterprise 4.12.4 with Java 17. Operator-supplied checks
 confirm HTTP 200 / UP / database REACHABLE at `/internal/health`, successful
 session-test behaviour with and without temporary authentication, and 9,681 jobs
@@ -8,8 +8,9 @@ plus 180 classifications in PostgreSQL `finance_reporting` on CHASM:5433.
 These observations were not repeated during baseline acceptance.
 
 See [DEVELOPMENT-STATE.md](DEVELOPMENT-STATE.md) for validation results, evidence
-revisions, operational risks and the accepted Phase 2 plan. Ledger ingestion is
-not implemented; V002 remains an unapplied design proposal. The replacement
+revisions, operational risks and the accepted Phase 2 plan. Ledger extraction and immutable paired publication are implemented but disabled
+by default. Revised V002 is tested only in disposable PostgreSQL; it remains
+unapplied to the existing Finance database. The replacement
 evaluation licence expires **26 December 2026**.
 
 ## What this first increment implements
@@ -24,7 +25,10 @@ evaluation licence expires **26 December 2026**.
 - PostgreSQL staging, run/attempt audit, count/completeness gates, SQL
   upsert functions, and finance Power BI views. A broken source run cannot
   publish incomplete curated data.
-- Design-only ledger, period-balance, and commitment tables for phase 2.
+- Disabled manual ledger-pair extraction, run-keyed account/balance staging,
+  manifest validation and immutable paired actual/amended-budget snapshots (V002).
+- Phase 2 reporting views, controlled ingestion functions and synthetic database
+  tests. No commitments ingestion or scheduled execution is implemented.
 
 ## Source details
 
@@ -49,8 +53,9 @@ psql -X -v ON_ERROR_STOP=1 -h YOUR_PG_HOST -U YOUR_DBA_USER -d YOUR_DB \
   -f db/migrations/V001__finance_foundation.sql
 ```
 
-**Do not apply V002:** it requires the accepted Phase 2 amendments and separate
-approval before implementation or migration.
+**Do not apply V002 to the existing Finance database without separate execution
+authorisation.** The revision is implemented and disposable-cluster tested. Follow
+[the proposed migration and live-test procedure](docs/phase2-migration-and-live-tests.md).
 
 Run `db/grants_example.sql` **only after** creating the separately managed
 roles `t1_mule_writer` and `finance_powerbi_reader`. Do not run DB migrations
@@ -154,9 +159,10 @@ FROM ops.sync_run ORDER BY started_at DESC LIMIT 20;
    with a development/mock source (see `docs/acceptance_tests.md`).
 4. Confirm PostgreSQL role permissions, TLS, alerting and operational
    monitoring. Adjust `ops.sync_policy` floors to the reconciled baseline.
-5. Follow the accepted Phase 2 plan in DEVELOPMENT-STATE.md after separate
-   authorisation. Ledger implementation, migration and scheduling are outside
-   the Phase 1 acceptance milestone.
+5. Review the implemented Phase 2 foundation in DEVELOPMENT-STATE.md. Existing-DB
+   migration, deployment/live testing and scheduling have not been executed.
+   Financial interpretation/UAT is tracked separately in
+   [Finance acceptance requirements](docs/finance-acceptance-requirements.md).
 
 ## Failure policy
 
@@ -178,3 +184,23 @@ FROM ops.sync_run ORDER BY started_at DESC LIMIT 20;
 `db/migrations` — curated, staging, audit and future ledger schema.
 `docs` — source contract, architecture and test protocol.
 `tests` — offline structural and fixture tests (not MUnit integration tests).
+
+## Phase 2 offline verification
+
+```powershell
+$env:FINANCE_OFFLINE_PG_BIN = 'C:\Program Files\PostgreSQL\18\bin'
+python -B -m unittest discover -s tests -v
+mvn clean package
+```
+
+The database suite creates and removes a new temporary loopback-only PostgreSQL
+cluster. It never selects an existing database and uses only synthetic fixtures.
+Without the binary-directory setting, database tests explicitly skip. Latest
+results: 25 tests passed (16 actual PostgreSQL tests, 8 Phase 1 regressions and
+1 disabled-trigger structural check); Maven BUILD SUCCESS. Packaging does not
+establish exact 4.12.4 deployment or live T1 compatibility.
+
+`POST /internal/sync/ledgers` is manual, loopback-only and disabled through
+`ledger.enabled=false`. No migrations run automatically. Source balances and signs
+are preserved; a missing financial-year label stays NULL. Do not enable the endpoint
+until the separately authorised migration and controlled test procedure is complete.

@@ -1,8 +1,8 @@
 # Finance integration development state
 
-Updated: 26 November 2026 (Australia/Perth). Scope: Phase 1 baseline acceptance.
+Updated: 26 November 2026 (Australia/Perth). Scope: Phase 2 technical foundation; no existing-system migration/live execution.
 
-## Accepted baseline and scope
+## Accepted Phase 1 baseline (historical)
 
 - Starting baseline: `main`, `b61f0de2031d8901aa38f6ce97d714e7e0c8a900`.
 - Runtime recovery commit: `9942beb432718a2dd9f57dcd1bcd16a10e7d51a4` (selects Mule Enterprise 4.12.4).
@@ -16,9 +16,10 @@ Updated: 26 November 2026 (Australia/Perth). Scope: Phase 1 baseline acceptance.
   HTTP wire logging is not enabled by this application configuration.
 - Preserve the launch configurations' external settings reference. No secrets,
   ignored IDE settings or generated artifacts belong in these commits.
-- No ledger synchronisation is implemented. V002 is unchanged and must not be
-  applied. No migrations, PostgreSQL writes or live TechnologyOne calls were
-  performed during this acceptance work. The City knowledge repository is unchanged.
+- Phase 1 had no ledger pipeline. Phase 2 now implements it as described below.
+  The existing Finance database has not been migrated or written by this work;
+  no live T1 requests/sync triggers or schedules were executed. The City knowledge
+  repository remains unchanged. V002 has been applied only to disposable test clusters.
 
 The user accepted the knowledge-driven financial source assessment and proposed
 ledger architecture as the basis for subsequent Phase 2 work. Finance owns financial
@@ -34,8 +35,9 @@ configurable business transformations where practical. Do not silently exclude,
 reinterpret or modify financial values. Track Finance questions and eventual UAT
 in [Finance acceptance requirements](docs/finance-acceptance-requirements.md).
 Financial sign-off gates formal business acceptance and operational reliance.
-This clarification does not authorise Phase 2 implementation or establish a
-verified API-to-database mapping, supported Exchange asset or production approval.
+Current Phase 2 authorisation covers technical implementation and offline testing,
+not existing-system migration/live execution. It does not establish verified
+API-to-database lineage, a supported Exchange asset or production approval.
 
 ## Operational evidence supplied by the operator
 
@@ -60,7 +62,7 @@ above are later operator-supplied evidence. The replacement licence remains an
 **evaluation licence expiring 26 December 2026**; recovery does not establish an
 enduring commercial development entitlement.
 
-## Acceptance verification
+## Phase 1 acceptance verification (historical)
 
 - `python -B -m unittest discover -s tests -v`: **8/8 PASS** on 26 November 2026.
 - `mvn clean package`: **BUILD SUCCESS**, exit 0; 17.311 seconds;
@@ -158,40 +160,40 @@ No knowledge-repository edits, reharvesting or remote pushes are part of this ta
   jobs; do not deactivate missing records or turn missing balance rows into zero.
 - **DATA-002: Phase 1 thresholds are safety floors, not reconciliation.** Retry
   attempts are not individually DB-audited; retained staging needs a retention policy.
-- **STATE-001: existing publication locks serialize publication but do not ensure
-  extraction freshness ordering.** Phase 2 must reject stale publication and keep
-  immutable facts and reporting classifications.
+- **STATE-001: Phase 1 publication locks do not ensure extraction freshness ordering.**
+  The new Phase 2 path addresses this with database-issued generation ordering,
+  per-run/publication locks and immutable snapshots/context. Phase 1 is unchanged.
 - **TEST-001: offline tests are structural/fixture checks, not Mule/MUnit or DB
   integration coverage.** Controlled deployment and failure checks remain necessary.
 
-## Accepted Phase 2 plan: pending separate authorisation
+## Phase 2 implementation and remaining execution checks
 
-1. Establish evidenced 27JLACT/27JLBUDA source identities and ledger-to-chart/year/
-   calendar metadata. Preserve unresolved values/mappings explicitly; proceed with
-   source-preserving development and technical testing while Finance questions
-   remain open in the separate acceptance register.
-2. Verify internal/external identity round trips, A/I and zero-balance completeness,
-   opening/adjustment periods, cumulative-vs-movement semantics and amount sets.
-3. Retain ledger enumeration plus bounded compact batched period balances. The
-   inspected ledger APIs have no pagination fields or documented batch maximum;
-   balance requests return periods without a requested year/period filter.
-4. Amend V002 before any migration: explicit ledger/year scope, run-keyed staging,
-   account manifests, immutable account-period snapshots, frozen/pinned dimensions,
-   paired actual/budget publication, stale-run rejection, audit and view-only grants.
-5. Implement only job actuals and amended budgets using the existing adapter and
-   transactional publication approach. Preserve source amount sets and signs.
-   Keep provisional derived calculations explicit and business rules configurable
-   where practical; test technical calculations independently of Finance approval.
-6. Test identity correlation, omissions/duplicates, precision, replay, partial runs,
-   rollback, stale publication, historical immutability and database permissions.
-   Source-to-target reconciliation is Business Systems' responsibility. Finance
-   separately reconciles business reporting outcomes through UAT; its sign-off
-   does not gate technical development, testing or authorised technical loads.
+Implemented: run-keyed A/I account manifests and balances, batch identity validation,
+exact numeric values including both amount sets/units, paired transactional generation
+publication, stale-run rejection, immutable facts and copied job/classification context,
+per-environment current pointers and view-only reporting permissions. No financial
+sign/exclusion/period aggregation rules are imposed. The year label is optional/NULL;
+component meanings remain raw apart from an explicitly named candidate job mapping.
+All documented account scalar values are preserved opaquely; returned commitment
+current totals do not create a commitments model or separate ingestion scope.
 
-No alternative inspected has an evidenced Finance bulk balance contract that
-justifies replacing this approach. Further harvesting is warranted only for a
-material demonstrated gap. Commitments, general-ledger ingestion, Power BI
-redesign and scheduling are outside the current milestone.
+`ledger.enabled=false` is the committed default; sourceEnvironment is UNCONFIGURED.
+The new `/internal/sync/ledgers` trigger is manual and loopback-bound, using the
+existing session adapter. V002 is a first-application revision, not an upgrade over
+an already-applied historical V002. No existing schema, data or runtime was changed.
+
+See [migration and controlled testing](docs/phase2-migration-and-live-tests.md) for
+configuration, DB ownership/permissions, offline reproduction and the proposed
+execution procedure. Subsequent authorised tests must establish exact 4.12.4 deployment,
+complete source listings/no truncation, internal-account round trips, empty-period
+semantics, safe batching, source cutoff consistency and deployed numeric precision.
+These are execution/evidence gaps, not prerequisites for independent development.
+No Finance sign-off is required for authorised technical tests or loads.
+
+No alternative inspected has an evidenced bulk Finance balance contract that
+justifies replacing the accepted approach. No broad discovery was repeated; the
+recorded revisions above were reused. Commitments, general-ledger ingestion,
+Power BI redesign and scheduling remain outside this increment.
 
 ## Technical blockers versus Finance acceptance
 
@@ -204,11 +206,11 @@ extract technically accepted merely because business acceptance is deferred.
 Open sign conventions, expenditure exclusions, classification interpretation,
 report comparisons and Finance tolerances are Finance acceptance requirements,
 not development blockers. Preserve raw values and document provisional mappings.
-Current Phase 2 inactivity is an authorisation/scope boundary, not a Finance gate.
+Pending existing-system migration/live execution is an authorisation boundary, not a Finance gate.
 
 ## Operator acceptance checks
 
-- Review both local commits and confirm no push until reviewed.
+- Review the local implementation commits and confirm no push until reviewed.
 - Confirm ACB selects 4.12.4 and the built artifact can deploy with the existing
   local configuration. Check startup for Log4j configuration/appender errors and
   confirm INFO output without HTTP wire/body logging or secrets.
@@ -217,3 +219,46 @@ Current Phase 2 inactivity is an authorisation/scope boundary, not a Finance gat
   must remain separately authorised; no synchronisation is required here.
 - Confirm licence follow-up, secret/TLS ownership and the separate knowledge
   reconciliation issue before proceeding toward shared/production environments.
+
+## Phase 2 validation and local implementation commits
+
+- Focused suite: 25/25 PASS (16 real PostgreSQL migration/publication/permissions
+  tests, the eight existing Phase 1 regressions, one disabled-trigger guard check).
+  Database tests used only new disposable PostgreSQL 18.6 clusters on random
+  127.0.0.1 ports; every existing connection target and PG environment setting was
+  excluded. Clusters were stopped/removed after testing. No existing Finance DB used.
+- Final Mule `mvn clean package`: BUILD SUCCESS, exit 0, 49.801 seconds,
+  26 November 2026 at 14:00:07 AWST. No application deployment occurred.
+- Artifact: `target/technologyone-finance-sync-0.1.0-SNAPSHOT-mule-application.jar`;
+  SHA-256 `295e494d56ff92bc1807c2fce5c8e58f5cc12c1a51d2ec1a80e756b8b16f38a2`.
+- Build warnings remain: malformed user Maven settings, duplicate framework modules,
+  skipped stream validation and loopback HTTP listener. Packaging framework remains
+  4.13.0 while ACB selects 4.12.4; exact-runtime deployment is still untested.
+- Failure injection verifies rollback/no publication of missing, duplicate or
+  malformed batches; failure of either ledger; stale-run rejection; exact replay;
+  concurrent publish replay; immutable facts/frozen dimensions; reader/writer grants;
+  high-precision negative values and optional unknown year labels.
+- HTTP transport/session behaviour of the new orchestration is package/structurally
+  checked, not live-tested. Existing adapter/connectors/versions were reused.
+- Ignored IDE settings/credentials are unchanged and excluded from commits. No
+  generated JAR, database cluster or synthetic-test output is committed.
+- Evaluation licence expiry remains 26 December 2026; KNOWLEDGE-001 remains a
+  separate programme issue. Neither Finance UAT nor production approval is implied.
+
+Implementation commits (local, not pushed):
+
+- `9eca9265d3c106f75508bf35adac41ce4b6ad631`: revised V002, grants and synthetic
+  disposable-PostgreSQL tests.
+- `b4192a421c94d1f390686fdf56193954dd87b927`: disabled manual Mule extraction,
+  explicit configuration and trigger/regression guards.
+- Final full suite: 25 tests passed in 47.041 seconds. `git diff --check` passed;
+  known local credential absent from changed files and packaged text resources.
+  No disposable clusters remain. Original Phase 1 flows/POM and ignored IDE settings
+  are unchanged.
+- Reviewed V002 SHA-256:
+  `853c15051e2a039506a6957657019974a69fff9915a11a5b0f7cba53301e1c86`.
+
+There are no outstanding blockers to the delivered offline technical foundation.
+Existing-system migration/deployment/live verification require separate execution
+authorisation. Source-specific assumptions above require targeted tests before
+technical live acceptance; Finance business questions remain in their own register.
