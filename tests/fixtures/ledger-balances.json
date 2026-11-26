@@ -1,0 +1,146 @@
+{
+  "27JLACT": {
+    "Items": [
+      {
+        "LedgerName": "27JLACT",
+        "AccountNumber": "000001",
+        "PeriodBalances": [
+          {
+            "LedgerName": "27JLACT",
+            "AccountNumber": "000001",
+            "Period": 0,
+            "PeriodSequenceNumber": 100,
+            "Balance": -12345678901234567890.123456789,
+            "Debit": 10.01,
+            "Credit": -20.02,
+            "Balance2": -33.123456,
+            "Debit2": 1.001,
+            "Credit2": -2.002,
+            "Units1": -4.125,
+            "Units2": 9.5
+          },
+          {
+            "LedgerName": "27JLACT",
+            "AccountNumber": "000001",
+            "Period": 13,
+            "PeriodSequenceNumber": 113,
+            "Balance": -12345678901234567890.123456789,
+            "Debit": 10.01,
+            "Credit": -20.02,
+            "Balance2": -33.123456,
+            "Debit2": 1.001,
+            "Credit2": -2.002,
+            "Units1": -4.125,
+            "Units2": 9.5
+          }
+        ]
+      },
+      {
+        "LedgerName": "27JLACT",
+        "AccountNumber": "000002",
+        "PeriodBalances": [
+          {
+            "LedgerName": "27JLACT",
+            "AccountNumber": "000002",
+            "Period": 0,
+            "PeriodSequenceNumber": 100,
+            "Balance": -12345678901234567890.123456789,
+            "Debit": 10.01,
+            "Credit": -20.02,
+            "Balance2": -33.123456,
+            "Debit2": 1.001,
+            "Credit2": -2.002,
+            "Units1": -4.125,
+            "Units2": 9.5
+          },
+          {
+            "LedgerName": "27JLACT",
+            "AccountNumber": "000002",
+            "Period": 13,
+            "PeriodSequenceNumber": 113,
+            "Balance": -12345678901234567890.123456789,
+            "Debit": 10.01,
+            "Credit": -20.02,
+            "Balance2": -33.123456,
+            "Debit2": 1.001,
+            "Credit2": -2.002,
+            "Units1": -4.125,
+            "Units2": 9.5
+          }
+        ]
+      }
+    ]
+  },
+  "27JLBUDA": {
+    "Items": [
+      {
+        "LedgerName": "27JLBUDA",
+        "AccountNumber": "000001",
+        "PeriodBalances": [
+          {
+            "LedgerName": "27JLBUDA",
+            "AccountNumber": "000001",
+            "Period": 0,
+            "PeriodSequenceNumber": 100,
+            "Balance": -12345678901234567890.123456789,
+            "Debit": 10.01,
+            "Credit": -20.02,
+            "Balance2": -33.123456,
+            "Debit2": 1.001,
+            "Credit2": -2.002,
+            "Units1": -4.125,
+            "Units2": 9.5
+          },
+          {
+            "LedgerName": "27JLBUDA",
+            "AccountNumber": "000001",
+            "Period": 13,
+            "PeriodSequenceNumber": 113,
+            "Balance": -12345678901234567890.123456789,
+            "Debit": 10.01,
+            "Credit": -20.02,
+            "Balance2": -33.123456,
+            "Debit2": 1.001,
+            "Credit2": -2.002,
+            "Units1": -4.125,
+            "Units2": 9.5
+          }
+        ]
+      },
+      {
+        "LedgerName": "27JLBUDA",
+        "AccountNumber": "000002",
+        "PeriodBalances": [
+          {
+            "LedgerName": "27JLBUDA",
+            "AccountNumber": "000002",
+            "Period": 0,
+            "PeriodSequenceNumber": 100,
+            "Balance": -12345678901234567890.123456789,
+            "Debit": 10.01,
+            "Credit": -20.02,
+            "Balance2": -33.123456,
+            "Debit2": 1.001,
+            "Credit2": -2.002,
+            "Units1": -4.125,
+            "Units2": 9.5
+          },
+          {
+            "LedgerName": "27JLBUDA",
+            "AccountNumber": "000002",
+            "Period": 13,
+            "PeriodSequenceNumber": 113,
+            "Balance": -12345678901234567890.123456789,
+            "Debit": 10.01,
+            "Credit": -20.02,
+            "Balance2": -33.123456,
+            "Debit2": 1.001,
+            "Credit2": -2.002,
+            "Units1": -4.125,
+            "Units2": 9.5
+          }
+        ]
+      }
+    ]
+  }
+}

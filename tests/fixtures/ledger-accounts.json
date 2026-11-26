@@ -1,0 +1,92 @@
+{
+  "27JLACT": {
+    "A": {
+      "Items": [
+        {
+          "LedgerName": "27JLACT",
+          "LedgerAccounts": [
+            {
+              "LedgerName": "27JLACT",
+              "Status": "A",
+              "ChartName": "JOBCHRT2",
+              "AccountNumberInternal": "000001",
+              "AccountNumberExternal": "01-10001-0002-003",
+              "AccountName": "Synthetic account",
+              "AccountName2": "",
+              "BalanceUnits1": -2.125,
+              "BalanceAmount1": -10.01,
+              "CommitmentTotal": 0,
+              "TotalBalance": -10.01
+            },
+            {
+              "LedgerName": "27JLACT",
+              "Status": "A",
+              "ChartName": "JOBCHRT2",
+              "AccountNumberInternal": "000002",
+              "AccountNumberExternal": "01-10002-0002-003",
+              "AccountName": "Synthetic account",
+              "AccountName2": "",
+              "BalanceUnits1": -2.125,
+              "BalanceAmount1": -10.01,
+              "CommitmentTotal": 0,
+              "TotalBalance": -10.01
+            }
+          ]
+        }
+      ]
+    },
+    "I": {
+      "Items": [
+        {
+          "LedgerName": "27JLACT",
+          "LedgerAccounts": []
+        }
+      ]
+    }
+  },
+  "27JLBUDA": {
+    "A": {
+      "Items": [
+        {
+          "LedgerName": "27JLBUDA",
+          "LedgerAccounts": [
+            {
+              "LedgerName": "27JLBUDA",
+              "Status": "A",
+              "ChartName": "JOBCHRT2",
+              "AccountNumberInternal": "000001",
+              "AccountNumberExternal": "01-10001-0002-003",
+              "AccountName": "Synthetic account",
+              "AccountName2": "",
+              "BalanceUnits1": -2.125,
+              "BalanceAmount1": -10.01,
+              "CommitmentTotal": 0,
+              "TotalBalance": -10.01
+            },
+            {
+              "LedgerName": "27JLBUDA",
+              "Status": "A",
+              "ChartName": "JOBCHRT2",
+              "AccountNumberInternal": "000002",
+              "AccountNumberExternal": "01-10002-0002-003",
+              "AccountName": "Synthetic account",
+              "AccountName2": "",
+              "BalanceUnits1": -2.125,
+              "BalanceAmount1": -10.01,
+              "CommitmentTotal": 0,
+              "TotalBalance": -10.01
+            }
+          ]
+        }
+      ]
+    },
+    "I": {
+      "Items": [
+        {
+          "LedgerName": "27JLBUDA",
+          "LedgerAccounts": []
+        }
+      ]
+    }
+  }
+}

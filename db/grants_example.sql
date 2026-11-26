@@ -11,3 +11,14 @@ GRANT EXECUTE ON FUNCTION finance.publish_classifications(uuid), finance.publish
 GRANT USAGE ON SCHEMA finance TO finance_powerbi_reader;
 GRANT SELECT ON finance.v_job, finance.v_job_classification, finance.v_job_quality TO finance_powerbi_reader;
 -- For stricter least privilege, avoid granting underlying finance base tables to Power BI.
+
+-- Phase 2: apply only after V002, as the dedicated migration/function owner.
+-- No direct table/sequence DML is required for the ledger ingestion path.
+GRANT EXECUTE ON FUNCTION
+ ops.ledger_begin(uuid,text,text,text,text,integer,integer,numeric,boolean),
+ ops.ledger_pending_accounts(uuid,text),ops.ledger_fail(uuid,text),
+ stage.ledger_accounts(uuid,text,text,jsonb),stage.ledger_balances(uuid,jsonb,jsonb),
+ finance.ledger_publish(uuid) TO t1_mule_writer;
+GRANT SELECT ON finance.v_ledger_current,finance.v_ledger_history TO finance_powerbi_reader;
+-- Function owner must be a dedicated non-login migration owner, not the writer.
+-- Verify no inherited/default grants give the writer or reader ledger base-table DML.
