@@ -37,7 +37,9 @@ function Invoke-Native {
 }
 
 # A connection target. Password $null means "use the caller's PGPASSWORD / pgpass".
-function New-Target([string]$PgBin, [string]$HostName, [int]$Port, [string]$User, [string]$Database, [string]$Password = $null) {
+# $Password is deliberately UNTYPED: a [string] parameter turns $null into '' and an empty password would then override the
+# caller's inherited PGPASSWORD (defect found on the real server, 26 Nov 2026).
+function New-Target([string]$PgBin, [string]$HostName, [int]$Port, [string]$User, [string]$Database, $Password = $null) {
     return [pscustomobject]@{ PgBin = $PgBin; Host = $HostName; Port = $Port; User = $User; Database = $Database; Password = $Password }
 }
 
@@ -60,25 +62,27 @@ function Get-Tool($Target, [string]$Name) {
     return $path
 }
 
-function Get-ConnectionEnvironment($Target, [string]$AsRole = '', [switch]$ReadOnly) {
+function Get-ConnectionEnvironment($Target, [string]$AsRole = '', [switch]$ReadOnly, [int]$LockTimeoutMs = 0) {
     $env_ = @{ PGCONNECT_TIMEOUT = '15'; PGCLIENTENCODING = 'UTF8' }
-    if ($null -ne $Target.Password) { $env_['PGPASSWORD'] = $Target.Password }
+    # Only an explicitly supplied, non-empty password overrides the inherited PGPASSWORD / pgpass.conf.
+    if (-not [string]::IsNullOrEmpty($Target.Password)) { $env_['PGPASSWORD'] = $Target.Password }
     $options = @()
     if ($ReadOnly) { $options += '-c default_transaction_read_only=on' }
     if ($AsRole) { $options += "-c role=$AsRole" }
+    if ($LockTimeoutMs -gt 0) { $options += "-c lock_timeout=$LockTimeoutMs" }
     if ($options.Count -gt 0) { $env_['PGOPTIONS'] = ($options -join ' ') } else { $env_['PGOPTIONS'] = $null }
     return $env_
 }
 
 function Invoke-Psql {
     param($Target, [string[]]$Files = @(), [string]$Command = '', [string]$AsRole = '', [switch]$ReadOnly,
-          [string]$Database = '', [switch]$AllowFailure, [switch]$Grid)
+          [string]$Database = '', [switch]$AllowFailure, [switch]$Grid, [int]$LockTimeoutMs = 0)
     $db = if ($Database) { $Database } else { $Target.Database }
     $arguments = @('-X', '-q', '-w', '-v', 'ON_ERROR_STOP=1', '-h', $Target.Host, '-p', [string]$Target.Port, '-U', $Target.User, '-d', $db)
     if ($Grid) { $arguments += @('-A', '-t', '-F', "`t") }
     foreach ($file in $Files) { $arguments += @('-f', $file) }
     if ($Command) { $arguments += @('-c', $Command) }
-    return Invoke-Native -Exe (Get-Tool $Target 'psql') -Arguments $arguments -Environment (Get-ConnectionEnvironment $Target $AsRole -ReadOnly:$ReadOnly) -AllowFailure:$AllowFailure
+    return Invoke-Native -Exe (Get-Tool $Target 'psql') -Arguments $arguments -Environment (Get-ConnectionEnvironment $Target $AsRole -ReadOnly:$ReadOnly -LockTimeoutMs $LockTimeoutMs) -AllowFailure:$AllowFailure
 }
 
 function Get-ServerFacts($Target) {
@@ -166,7 +170,7 @@ function Write-Step([string]$Message) { Write-Host ("[{0}] {1}" -f (Get-Date -Fo
 # The migration sequence, shared by the rehearsal (scratch copy) and, after approval, the real database.
 # $Admin must be a superuser connection (the DBA). Nothing here drops, truncates or alters a legacy table.
 function Invoke-LedgerMigration {
-    param($Admin, [string]$RepoRoot, [string]$WorkDir, [switch]$IncludeReader, [string]$DbaRole = 'postgres')
+    param($Admin, [string]$RepoRoot, [string]$WorkDir, [switch]$IncludeReader, [string]$DbaRole = 'postgres', [int]$LockTimeoutMs = 0, [switch]$RetireMigrationLogin)
     $transition = Join-Path $RepoRoot 'db\transition'
     $migrations = Join-Path $RepoRoot 'db\migrations'
     $grants = (Get-Content -LiteralPath (Join-Path $RepoRoot 'db\grants_ledger.sql') -Raw) -replace 't1_mule_writer', 'finance_writer'
@@ -185,14 +189,21 @@ function Invoke-LedgerMigration {
         $steps += @{ Name = 'P002 reader role (DBA, separately approved)'; Role = $DbaRole; Files = @((Join-Path $transition 'P002_dba_create_reader_role.sql')) }
         $steps += @{ Name = 'grants_ledger_reader (ledger views only)'; Role = 'finance_migration_owner'; Files = @($readerGrants) }
     }
+    if ($RetireMigrationLogin) {
+        $steps += @{ Name = 'P003 retire the temporary migration login (never needed by the wrapper)'; Role = $DbaRole; Files = @((Join-Path $transition 'P003_retire_migration_login.sql')) }
+    }
     $log = New-Object System.Collections.Generic.List[string]
     foreach ($step in $steps) {
         Write-Step $step.Name
-        $result = Invoke-Psql -Target $Admin -AsRole $step.Role -Files $step.Files -AllowFailure
+        $result = Invoke-Psql -Target $Admin -AsRole $step.Role -Files $step.Files -AllowFailure -LockTimeoutMs $LockTimeoutMs
         $log.Add("=== $($step.Name) (role $($step.Role)) exit $($result.ExitCode)`n$($result.Out)`n$($result.Err)")
         if ($result.ExitCode -ne 0) {
             [System.IO.File]::WriteAllText((Join-Path $WorkDir 'migration-log.txt'), ($log -join "`n"), (New-Object System.Text.UTF8Encoding($false)))
             throw "STOPPED at '$($step.Name)': $($result.Err.Trim())`nNothing further was run. Do NOT re-run V002 by hand: follow the restore procedure."
+        }
+        if ($step.Name -like 'P000*') {
+            $flags = (Invoke-Psql -Target $Admin -ReadOnly -Grid -Command "SELECT rolsuper::text, rolcanlogin::text FROM pg_roles WHERE rolname = 'finance_migration_owner'").Out.Trim()
+            if ($flags -ne "false`tfalse") { throw "STOPPED after P000: finance_migration_owner must be NOSUPERUSER NOLOGIN (found '$flags'). Nothing further was run." }
         }
     }
     [System.IO.File]::WriteAllText((Join-Path $WorkDir 'migration-log.txt'), ($log -join "`n"), (New-Object System.Text.UTF8Encoding($false)))
@@ -212,4 +223,28 @@ function New-RandomPassword {
     $rng.GetBytes($bytes)
     $rng.Dispose()
     return ([Convert]::ToBase64String($bytes) -replace '[^A-Za-z0-9]', 'x')
+}
+
+# Line-ending independent SHA-256 (the server copy may be CRLF while the repository is LF).
+function Get-NormalizedHash([string]$Path) {
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    $kept = New-Object System.Collections.Generic.List[byte]
+    foreach ($b in $bytes) { if ($b -ne 13) { $kept.Add($b) } }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $hash = ([BitConverter]::ToString($sha.ComputeHash($kept.ToArray())) -replace '-', '').ToLowerInvariant()
+    $sha.Dispose()
+    return $hash
+}
+
+# The exact script set a migration applies, in order, with one bundle hash an approval can name.
+function Get-MigrationBundle([string]$RepoRoot, [switch]$IncludeReader) {
+    $names = @('db\transition\P000_dba_prepare_migration_owner.sql', 'db\transition\P001_preflight_assertions.sql',
+        'db\migrations\V002__future_ledger_grain.sql', 'db\migrations\V003__ledger_stage_validate_and_controlled_publish.sql',
+        'db\grants_ledger.sql', 'db\transition\P003_retire_migration_login.sql')
+    if ($IncludeReader) { $names += @('db\transition\P002_dba_create_reader_role.sql', 'db\grants_ledger_reader.sql') }
+    $lines = foreach ($name in $names) { '{0} {1}' -f $name, (Get-NormalizedHash (Join-Path $RepoRoot $name)) }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $bundle = ([BitConverter]::ToString($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes(($lines -join "`n")))) -replace '-', '').ToLowerInvariant()
+    $sha.Dispose()
+    return [pscustomobject]@{ Files = @($lines); Sha256 = $bundle }
 }

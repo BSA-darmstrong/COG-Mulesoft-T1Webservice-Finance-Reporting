@@ -2,28 +2,33 @@
 
 Updated: 26 November 2026 (Australia/Perth). Scope: Phase 3 remediation; no existing-system migration/live source execution.
 
-## Current milestone: database transition readiness (procedure ready; real-copy rehearsal pending)
+## Current milestone: guarded migration prepared (actual rehearsal accepted; migration awaits approval)
 
-Updated 26 November 2026, on top of `ceb48f0`. See [docs/database-transition-runbook.md](docs/database-transition-runbook.md).
+Updated 26 November 2026, on top of `ab1bd08`. Procedure: [docs/database-transition-runbook.md](docs/database-transition-runbook.md).
 
-- **Verified by the DBA (read-only inspection):** PostgreSQL 17.12, `finance_reporting`, `postgres` owns database/schemas;
-  `finance.ledger_account`, `ledger_period_balance`, `commitment_snapshot` exist and are **empty** with no write counters;
-  `finance_writer` is the integration role; Phase 1 data 9,681 jobs / 180 classifications / 11 sync runs; no Phase 2/3 objects;
-  domain constraint CLASSIFICATION/JOB; SSL off. Candidate evidence, not approval.
-- **Decisions proposed (not approved):** retain the legacy tables untouched; keep `postgres` ownership of existing objects;
-  new objects and functions belong to `finance_migration_owner` (a superuser may not own SECURITY DEFINER functions);
-  `finance_reader` is optional and separately approved (`P002`, `db/grants_ledger_reader.sql`, split out of `grants_ledger.sql`).
-- **Added:** `db/validation/fingerprint.sql`, `db/validation/post_migration_assertions.sql`, `db/transition/Backup-FinanceDatabase.ps1`,
-  `Restore-And-Rehearse.ps1`, `TransitionTools.ps1`, `P002_dba_create_reader_role.sql`. Scripts are read-only against the source,
-  refuse ports 5432/5433, use a throwaway scratch cluster and never request or store an administrator password.
-- **Verified (synthetic source shaped like the findings, PostgreSQL 18.6, bounded runs):** `tests/test_restored_copy_rehearsal.py`
-  4 tests pass (backup, restore fidelity, migration, assertions, rollback, tamper refusal, unsafe-parameter guards, change detection;
-  33 s for the full rehearsal); `tests/test_legacy_transition.py` still passes after the grants split. The full offline suite was not re-run.
-- **Test-harness lessons:** `Start-Process -Wait` waits for the descendant server and hangs; `pg_ctl start` must not be read through pipes.
-  Never terminate postgres/pg_ctl/Java by image name; stop a scratch cluster only with `pg_ctl -D <exact dir>`.
-- **Not done / next:** run the rehearsal on the restored real backup (operator, PostgreSQL 17.12 tools: first run on the target
-  version); then a guarded production wrapper; real migration remains NO-GO pending that PASS and explicit approval.
-- **Leftover scratch resource:** `%TEMP%inance-source-t33ejf5k\source-data` (postmaster pid 24332, port 55546) did not stop within 30 s.
+- **Verified by the DBA (read-only inspection):** PostgreSQL 17.12, `finance_reporting`, `postgres` owns database/schemas; the three legacy
+  tables are **empty** with no write counters; `finance_writer` is the integration role; Phase 1 data 9,681 jobs / 180 classifications /
+  11 sync runs; no Phase 2/3 objects; domain constraint CLASSIFICATION/JOB; SSL off. Candidate evidence, not approval.
+- **Actual backup (operator, 26 Nov):** `D:\ITinance-backups\pre-ledger-20261126-v2`, dump 806,054 bytes, SHA-256
+  `c11a5acdbd55d1a9d4dfedd6a243e365c6e96d44751efccaec2104dd30470845`, read-only session, fingerprints before/after equal.
+- **Actual restored-copy rehearsal (operator, 17.12, port 5443, `D:\ITinance-restore-rehearsal`) ACCEPTED:** 140 fingerprint keys identical after
+  restore; legacy tables empty; P000, P001, V002, V003, grants, P002 and reader grants succeeded; 16 documented changes; 105 new ledger keys;
+  52/52 assertions; restoring the backup reproduced the original exactly. The real database was untouched.
+- **Defect fixed:** an empty password string overrode the inherited `PGPASSWORD` (typed `[string]` parameter turns `$null` into `''`). Corrected on the
+  server by the operator; now in the repository (`New-Target` password untyped; only a non-empty password overrides). Regression:
+  `tests/test_migration_wrapper.py::CredentialInheritance` (inherited, wrong inherited, explicit scratch, empty explicit; fails if the defect returns).
+- **Added:** `db/transition/Apply-LedgerMigration.ps1` (guarded, dry-run by default), `Verify-FinanceRestore.ps1`, `P003_retire_migration_login.sql`;
+  rehearsal reports now record the backup and script-bundle hashes; migration steps run with `lock_timeout`.
+- **Safeguards verified on a disposable source (PostgreSQL 18.6, one focused test, 96 s):** dry run changes nothing; refused (database unchanged each
+  time): wrong typed target, wrong bundle hash, wrong backup hash, stale backup, missing approvals, failed rehearsal report, wrong data directory,
+  non-loopback host, database changed since backup, live `finance_writer` session, RUNNING sync run; then a genuine guarded execution (owner NOLOGIN
+  non-superuser, temporary login retired, reader NOLOGIN, writer cannot call `ledger_publish`), and recovery (backup restores to a new database that
+  verifies identical; the migrated one does not).
+- **Not done / next:** explicit operator approval naming target, backup hash and bundle hash (with reader `77f8d51b...efdaa`, without
+  `f5881400...f539d`), then execution on chasm. P003 has not run on 17.12 (re-run the rehearsal first; recommended). No live T1 call, no ledger
+  extraction or publication, nothing pushed.
+- **Process safety:** never terminate postgres/pg_ctl/Java by image name; stop a scratch cluster only with `pg_ctl -D <exact dir>` after confirming its pid.
+  Leftover scratch resource (this development machine): `%TEMP%inance-source-t33ejf5k\source-data` (pid 24332, port 55546).
 
 ## Previous milestone: Phase 3 remediation (accepted local baseline)
 

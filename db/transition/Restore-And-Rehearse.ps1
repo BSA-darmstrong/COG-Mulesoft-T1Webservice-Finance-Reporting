@@ -19,6 +19,7 @@ param(
     [int]$ScratchPort = 5443,
     [int]$RequiredMajor = 17,
     [switch]$SkipReader,
+    [switch]$KeepMigrationLogin,
     [switch]$Cleanup
 )
 $ErrorActionPreference = 'Stop'
@@ -61,6 +62,8 @@ try {
     $facts = Get-ServerFacts $scratch
     if ($facts.Major -ne $RequiredMajor) { throw "Scratch server is major $($facts.Major), expected $RequiredMajor." }
     if ($facts.Port -ne $ScratchPort) { throw "Connected to port $($facts.Port), expected $ScratchPort. Aborting." }
+    Add-Report "BACKUP dump sha256 $($manifest.dump.sha256)"
+    Add-Report "SCRIPT BUNDLE sha256 $((Get-MigrationBundle $repoRoot -IncludeReader:(-not $SkipReader)).Sha256) (reader $(if ($SkipReader) { 'excluded' } else { 'included' }))"
     Add-Report "Scratch cluster: PostgreSQL $($facts.Version) on 127.0.0.1:$ScratchPort (data $data)"
 
     Write-Step 'Restoring roles and the database'
@@ -83,7 +86,7 @@ try {
     else { $passed = $false; Add-Report "FAIL legacy tables are not three empty tables: $($legacyCounts -join ' | ')" }
 
     Write-Step 'Check 3: migration (the same function the real migration uses)'
-    Invoke-LedgerMigration -Admin $restored -RepoRoot $repoRoot -WorkDir $work -IncludeReader:(-not $SkipReader)
+    Invoke-LedgerMigration -Admin $restored -RepoRoot $repoRoot -WorkDir $work -IncludeReader:(-not $SkipReader) -RetireMigrationLogin:(-not $KeepMigrationLogin)
     Add-Report ('PASS migration steps P000, P001, V002, V003, grants' + $(if ($SkipReader) { ' (reader skipped)' } else { ', P002, reader grants' }))
 
     Write-Step 'Check 4: before/after fingerprint'
