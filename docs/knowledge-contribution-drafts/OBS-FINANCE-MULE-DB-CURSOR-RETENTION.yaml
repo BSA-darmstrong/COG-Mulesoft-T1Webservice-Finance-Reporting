@@ -1,0 +1,42 @@
+id: OBS-FINANCE-MULE-DB-CURSOR-RETENTION
+title: Mule DB connector 1.16.6 select streaming retained connections across a long foreach
+evidence_class: IMPLEMENTATION_EXAMPLE
+systems:
+- SYS-TECHNOLOGYONE-FINANCIALS
+interfaces:
+- IFACE-TECHNOLOGYONE-CIANYWHERE-WEBSERVICES
+capabilities: []
+applications: []
+sources:
+- repository: REPO-T1-FINANCE
+  revision: 0ad0846
+  path: src/main/mule/ledger.xml
+  location: extract-ledger-pair; db:select with target and no consumption (failed)
+- repository: REPO-T1-FINANCE
+  revision: 343f29c
+  path: src/main/mule/ledger.xml
+  location: targetValue output application/java plus 5-connection pool (failed)
+- repository: REPO-T1-FINANCE
+  revision: 6437c8b
+  path: src/main/mule/ledger.xml
+  location: JSON write/read materialisation on all eight selects (succeeded)
+summary: In mule-db-connector 1.16.6 db:select always streams and uses sticky connections. The connection is
+  released when the cursor is read to the end or when the flow event completes, so thousands of un-consumed
+  selects inside one event exhaust PostgreSQL connections. A pool cap only fails sooner. Writing each result to
+  JSON and reading it back forced full consumption and let a full TEST extraction complete with a pool of 5.
+confidence: MEDIUM
+authoritative: false
+normative: false
+review_status: NOT_REVIEWED
+limitations:
+- 'Environment: live TechnologyOne TEST, Mule EE 4.12.x, PostgreSQL 17.12, 27 Nov 2026 AWST. Operator-reported runs
+  c585c00c-0023-419f-bb76-c2aed357b2b6 (failed), 34944634-dff7-41ed-907e-6ce0db1084af (failed),
+  9cbf3882-7e90-41df-a0e9-f1ec6d8bfac4 (succeeded, 206,639 period records, about 59 min 29 s).'
+- Release rules were read from the connector descriptor and javap output of the paging provider; no vendor
+  documentation was consulted and no runtime debugging was done. Verify against current MuleSoft documentation.
+- Why output application/java did not release cursors is an inference (lazy iterator not read), not proven.
+- One successful run only; memory cost scales with result size; other connector or runtime versions untested.
+- Pattern is not approved; no Exchange or supported-asset claim. Do not generalise to other connectors.
+related_debt: []
+related_adrs: []
+last_verified: '2026-11-27'

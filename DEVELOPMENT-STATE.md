@@ -1,17 +1,64 @@
 # Finance integration development state
+Updated: 27 November 2026 (Australia/Perth). Scope: first successful live TEST extraction and Power BI prototype; documentation handover.
 
-Updated: 26 November 2026 (Australia/Perth). Scope: Phase 3 remediation; no existing-system migration/live source execution.
 
-## Current status (27 Nov 2026): development database MIGRATED; next is real TEST data
+## Current status (27 Nov 2026): first end-to-end TEST extraction PUBLISHED; Power BI prototype reading PostgreSQL
 
-Scope: this is a temporary development database behind a Finance Power BI prototype, not a production reporting platform.
-**Migration executed 27 Nov 2026 10:28 AWST** on chasm (PostgreSQL 17.12, port 5433, `finance_reporting`) with `Apply-LedgerMigration.ps1`:
-all guards passed; P000, P001, V002, V003, writer grants, P002, reader grants and P003 succeeded; existing data and the three empty legacy tables
-preserved; 13 expected fingerprint changes; 105 new ledger keys; 52/52 post-migration assertions; `finance_migration_owner` and `finance_reader`
-NOLOGIN/NOSUPERUSER; temporary login removed. Ledger extraction and publication remain disabled. (The text below this section is the preparation record.)
-**Next:** connect to TechnologyOne TEST (Postman checks, then the existing stage-only endpoint), inspect staged data in PostgreSQL, publish only after the data is
-verified. Power BI reads `finance.v_ledger_current` / `v_ledger_history`, which show **published** snapshots only. A sample endpoint was prototyped and reverted
-as unnecessary (stage-only already exists); testing was stopped as disproportionate.
+**Start here in a fresh conversation.** Working baseline: commit `6437c8b` (local only, not pushed). Treat the extraction mechanism as a
+**preserved baseline**: do not replace it; benchmark alternatives beside it. Scope is still a temporary development database behind a Finance
+Power BI prototype, not production.
+
+### Milestone evidence (operator-reported; TEST only; not independently reconciled)
+
+- Run `9cbf3882-7e90-41df-a0e9-f1ec6d8bfac4`, source TechnologyOne **TEST**, published **generation 3**; batch size 10; about 59 min 29 s from
+  extraction start to publication; staging validation and publication succeeded.
+- Actual ledger 17,001 accounts / 45,516 period records; amended budget ledger 15,713 accounts / 161,123 period records;
+  total 32,714 accounts / 206,639 period records. The reporting view returned exactly 206,639 records.
+- Database `finance_reporting` on chasm (PostgreSQL 17.12, port 5433). Restricted login `powerbi_finance` inherits `finance_reader`;
+  a workstation-specific `pg_hba.conf` entry was added and reloaded. Power BI sees only the two ledger reporting views
+  (`finance.v_ledger_current`, `finance.v_ledger_history`), which show published snapshots only.
+- A copy of the existing Finance Power BI report was migrated to PostgreSQL, keeping the existing inclusion/exclusion rules, cumulative Q1
+  calculations and Statutory Capital Works classification mappings. It refreshes without direct TechnologyOne authentication.
+- Observed TEST dashboard: Q1 YTD budget $1,146,927.00; actual $1,110,948.53; variance $35,978.47. **Not reconciled to Finance figures.**
+
+### Cursor-retention fix history (ledger flow)
+
+| Commit | Change | Live TEST outcome |
+| --- | --- | --- |
+| `0ad0846` | Baseline | Failed after 920 accounts, SQLState 53300 (connections exhausted); run `c585c00c-0023-419f-bb76-c2aed357b2b6` |
+| `343f29c` | 5-connection pool + `targetValue="#[output application/java --- payload]"` | Failed after 10 accounts at the 5-connection cap; run `34944634-dff7-41ed-907e-6ce0db1084af` |
+| `6437c8b` | All eight ledger `db:select` use `targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]"`; pool kept at 5 | **Succeeded** (run `9cbf3882-...`) |
+
+### Outstanding development items (priority order)
+
+1. **Apply the proven materialisation to `jobs.xml` and `classifications.xml`** where `db:select` results are targeted/held (jobs: prerequisite,
+   candidates, publication; classifications: publication). Same pattern, keep variable shapes. Not yet done; ledger flow only so far.
+2. **Larger API batch sizes:** investigate with operator-led Postman benchmarks **before** changing any MuleSoft or PostgreSQL limits.
+   Batch size 10 is a safety setting, not a measured TechnologyOne limit; 59 min is the current cost.
+3. **TechnologyOne Data Model web services:** investigate whether they provide equivalent financial data more efficiently. Candidate only.
+4. **Preserve the working mechanism** (ListAccountsByLedgerName + PeriodBalancesByLedgerName, staged then published) as the comparison baseline.
+5. **Finance configuration and assurance:** establish financial-year configuration (not inferred), reference-data environment provenance (jobs and
+   classifications were loaded earlier; their source environment must be recorded) and financial reconciliation with Finance.
+6. **Production-readiness security** (SEC-001, SEC-002, OPS-001 below) stays recorded and open; **not a development blocker**.
+
+### Reusable technical lessons (draft knowledge findings: `docs/knowledge-contributions.md` KC-18..KC-23)
+
+- **Mule DB connector 1.16.6 `db:select` always streams and holds a sticky connection.** No switch disables streaming for selects (the
+  non-streaming `ListResultSetHandler` serves insert/update/bulk only). The connection is released when the cursor is read to the end, or when the
+  whole flow event completes. Long loops (`foreach` over thousands of batches) therefore accumulate connections unless every result is consumed.
+- **`output application/java --- payload` did not release cursors**: inferred to keep a lazy iterator that nothing read. The pool cap only turned
+  a slow leak into an early failure; it is a bound, not a cure.
+- **JSON materialisation worked** (`read(write(payload,'application/json'),'application/json')`): writing forces a full read, closing the cursor;
+  the result is a plain list, so `vars.x[0].column` still works. Memory cost is the full result (17,001 small rows here).
+- **Cumulative balances vs movements:** period balance rows are cumulative balances, not period movements. Operator-stated; Finance to confirm
+  exact semantics per ledger.
+- **Never sum account-level values across repeated period rows** (they repeat per period); aggregate only after choosing the period grain.
+  Existing Power BI cumulative Q1 logic was retained, not re-derived.
+- **Separate ingestion and reporting permissions:** Mule uses the writer role; Power BI uses a restricted login inheriting `finance_reader`
+  with a host-specific `pg_hba.conf` line, exposed views only.
+
+Earlier status (migration executed 27 Nov 2026 10:28 AWST with `Apply-LedgerMigration.ps1`; guards passed, 52/52 assertions, legacy tables
+preserved) is kept in the preparation record below.
 
 ## Preparation record: guarded migration (rehearsal accepted before execution)
 
