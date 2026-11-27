@@ -2,7 +2,18 @@
 
 Updated: 26 November 2026 (Australia/Perth). Scope: Phase 3 remediation; no existing-system migration/live source execution.
 
-## Current milestone: guarded migration prepared (actual rehearsal accepted; migration awaits approval)
+## Current status (27 Nov 2026): development database MIGRATED; next is real TEST data
+
+Scope: this is a temporary development database behind a Finance Power BI prototype, not a production reporting platform.
+**Migration executed 27 Nov 2026 10:28 AWST** on chasm (PostgreSQL 17.12, port 5433, `finance_reporting`) with `Apply-LedgerMigration.ps1`:
+all guards passed; P000, P001, V002, V003, writer grants, P002, reader grants and P003 succeeded; existing data and the three empty legacy tables
+preserved; 13 expected fingerprint changes; 105 new ledger keys; 52/52 post-migration assertions; `finance_migration_owner` and `finance_reader`
+NOLOGIN/NOSUPERUSER; temporary login removed. Ledger extraction and publication remain disabled. (The text below this section is the preparation record.)
+**Next:** connect to TechnologyOne TEST (Postman checks, then the existing stage-only endpoint), inspect staged data in PostgreSQL, publish only after the data is
+verified. Power BI reads `finance.v_ledger_current` / `v_ledger_history`, which show **published** snapshots only. A sample endpoint was prototyped and reverted
+as unnecessary (stage-only already exists); testing was stopped as disproportionate.
+
+## Preparation record: guarded migration (rehearsal accepted before execution)
 
 Updated 26 November 2026, on top of `ab1bd08`. Procedure: [docs/database-transition-runbook.md](docs/database-transition-runbook.md).
 

@@ -1,8 +1,7 @@
 # Finance database transition: backup, rehearsal, guarded migration, recovery
 
-26 November 2026. Candidate evidence, not approval. **The real Finance database has not been migrated.** Backup and the
-restored-copy rehearsal on PostgreSQL 17.12 were completed and accepted by the operator; the migration itself needs explicit
-approval naming the target, the backup hash and the script-bundle hash below.
+26 November 2026. Candidate evidence, not approval. **Status: EXECUTED 27 Nov 2026 10:28 AWST** (13 expected changes, 105 new ledger keys, 52/52 assertions, owner and reader NOLOGIN). The text below is the
+procedure that was used.
 
 ## Evidence accepted
 
@@ -42,9 +41,7 @@ is cleared when the script ends. The rehearsal-only role `rehearsal_admin` exist
 
 Script bundle hashes (current repository; verify with the dry run): **without reader**
 `f5881400577cee5248f4ea3b5b2e7ebbcca28a481fc8c7c817d044f21a8f539d`; **with reader**
-`77f8d51b56d838d01dff3ba68c99631f9b655a78630ba70caa28b33ead0efdaa`. P003 is the one step not yet rehearsed on 17.12; the
-accepted rehearsal used P000, P001, V002, V003, grants, P002 and reader grants (SQL unchanged). Re-running
-`Restore-And-Rehearse.ps1` (about a minute; step 3 below) now includes P003 and records the hashes; recommended before approval.
+`77f8d51b56d838d01dff3ba68c99631f9b655a78630ba70caa28b33ead0efdaa`. P003 ran for the first time in the actual migration and succeeded.
 
 ## `finance_reader` (separately controlled option)
 
@@ -85,8 +82,7 @@ remote access is created; the DBA provisions any Power BI login separately later
      -ApprovalReference <approval ref> -ReaderApprovalReference <reader approval ref>
    ```
    Expected: the guard table all `PASS`, then each step name, then `PASS migration steps applied`, `PASS existing data, legacy
-   tables, constraints and grants unchanged; 16 documented changes ...`, `PASS assertions: SUMMARY ... 52 passed, 0 failed` (or 51
-   without the reader), roles retained `finance_migration_owner:false:false` and `finance_reader:false:false`, and
+   tables, constraints and grants unchanged; 16 documented changes ...`, `PASS assertions: SUMMARY ... 52 passed, 0 failed` , roles retained `finance_migration_owner:false:false` and `finance_reader:false:false`, and
    `RESULT: PASS`. Evidence is written to `<BackupDir>\migration-<timestamp>\` (`migration-report.txt`, fingerprints, assertions, log).
 6. **Independent check (optional, pgAdmin)**: connect as `postgres` to `finance_reporting`, Query Tool, open
    `db\validation\post_migration_assertions.sql`, run: every row PASS and a final SUMMARY PASS.
