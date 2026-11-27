@@ -21,7 +21,7 @@
             <set-variable variableName="safeErrorCode" value="#[error.errorType.namespace ++ ':' ++ error.errorType.identifier]"/>
             <set-variable variableName="auditRecorded" value="#[true]"/>
             <try>
-                <db:select config-ref="postgres" target="ledgerFailure">
+                <db:select config-ref="postgres" target="ledgerFailure" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
                     <db:sql>SELECT ops.ledger_fail(CAST(:run AS uuid),:code) AS recorded</db:sql>
                     <db:input-parameters>#[{run: vars.runId, code: vars.safeErrorCode}]</db:input-parameters>
                 </db:select>
@@ -164,7 +164,7 @@ output application/json indent=false
                     </when>
                     <otherwise>
                         <try>
-                            <db:select config-ref="postgres" target="ledgerPublished">
+                            <db:select config-ref="postgres" target="ledgerPublished" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
                                 <db:sql>SELECT finance.ledger_publish_staged(CAST(:run AS uuid)) AS generation_number</db:sql>
                                 <db:input-parameters>#[{run: vars.requestedRun}]</db:input-parameters>
                             </db:select>
@@ -252,7 +252,7 @@ output application/json indent=false
                 <set-variable variableName="runId" value="#[uuid()]"/>
                 <try>
                     <flow-ref name="stage-validated-ledger-run"/>
-                    <db:select config-ref="postgres" target="ledgerPublished">
+                    <db:select config-ref="postgres" target="ledgerPublished" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
                         <db:sql>SELECT finance.ledger_publish_staged(CAST(:run AS uuid)) AS generation_number</db:sql>
                         <db:input-parameters>#[{run: vars.runId}]</db:input-parameters>
                     </db:select>
@@ -273,7 +273,7 @@ output application/json indent=false
 
     <!-- Begin + extract both ledgers + technical validation. NEVER publishes. -->
     <sub-flow name="stage-validated-ledger-run">
-        <db:select config-ref="postgres" target="ledgerRun">
+        <db:select config-ref="postgres" target="ledgerRun" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
             <db:sql><![CDATA[SELECT ops.ledger_begin(CAST(:run AS uuid),:environment,:year,
                 :actual,:budget,CAST(:minimum AS integer),CAST(:maximum AS integer),
                 CAST(:ratio AS numeric),CAST(:empty AS boolean)) AS generation_number]]></db:sql>
@@ -283,7 +283,7 @@ output application/json indent=false
                 ratio: p('ledger.minPreviousRatio'), empty: p('ledger.allowEmptyPeriods')}]</db:input-parameters>
         </db:select>
         <flow-ref name="extract-ledger-pair"/>
-        <db:select config-ref="postgres" target="ledgerValidation">
+        <db:select config-ref="postgres" target="ledgerValidation" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
             <db:sql>SELECT CAST(ops.ledger_stage_validate(CAST(:run AS uuid)) AS text) AS validation</db:sql>
             <db:input-parameters>#[{run: vars.runId}]</db:input-parameters>
         </db:select>
@@ -298,12 +298,12 @@ output application/json indent=false
                 <set-variable variableName="endpoint" value="/Api/T1/WS/v1/Ledger/ListAccountsByLedgerName"/>
                 <set-variable variableName="requestObject" value="#[{Items: [{LedgerName: vars.ledgerName, Status: vars.recordStatus, Search: '', AccountsWithABalance: false}]}]"/>
                 <flow-ref name="t1-post-json"/>
-                <db:select config-ref="postgres" target="ledgerEnumeration" targetValue="#[output application/java --- payload]">
+                <db:select config-ref="postgres" target="ledgerEnumeration" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
                     <db:sql>SELECT stage.ledger_accounts(CAST(:run AS uuid),:ledger,:status,CAST(:response AS jsonb)) AS account_count</db:sql>
                     <db:input-parameters>#[{run: vars.runId, ledger: vars.ledgerName, status: vars.recordStatus, response: vars.t1RawResponse}]</db:input-parameters>
                 </db:select>
             </foreach>
-            <db:select config-ref="postgres" target="ledgerAccounts" targetValue="#[output application/java --- payload]">
+            <db:select config-ref="postgres" target="ledgerAccounts" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
                 <db:sql>SELECT * FROM ops.ledger_pending_accounts(CAST(:run AS uuid),:ledger)</db:sql>
                 <db:input-parameters>#[{run: vars.runId, ledger: vars.ledgerName}]</db:input-parameters>
             </db:select>
@@ -311,7 +311,7 @@ output application/json indent=false
                 <set-variable variableName="requestObject" value="#[{Items: (if (payload is Array) payload else [payload]) map (a) -> {LedgerName: a.ledger_name, AccountNumber: a.account_number_internal}}]"/>
                 <set-variable variableName="endpoint" value="/Api/T1/WS/v1/Ledger/PeriodBalancesByLedgerName"/>
                 <flow-ref name="t1-post-json"/>
-                <db:select config-ref="postgres" target="ledgerBatch" targetValue="#[output application/java --- payload]">
+                <db:select config-ref="postgres" target="ledgerBatch" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
                     <db:sql>SELECT stage.ledger_balances(CAST(:run AS uuid),CAST(:requested AS jsonb),CAST(:response AS jsonb)) AS accounts_received</db:sql>
                     <db:input-parameters>#[{run: vars.runId, requested: write(vars.requestObject.Items,'application/json',{indent: false}) as String, response: vars.t1RawResponse}]</db:input-parameters>
                 </db:select>
