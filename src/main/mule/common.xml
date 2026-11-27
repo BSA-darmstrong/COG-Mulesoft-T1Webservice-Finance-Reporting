@@ -32,7 +32,9 @@
     <db:config name="postgres">
         <db:generic-connection url="jdbc:postgresql://${pg.host}:${pg.port}/${pg.database}"
                                driverClassName="org.postgresql.Driver"
-                               user="${pg.user}" password="${pg.password}"/>
+                               user="${pg.user}" password="${pg.password}">
+            <db:pooling-profile maxPoolSize="5" minPoolSize="1" acquireIncrement="1" maxWait="30" maxWaitUnit="SECONDS"/>
+        </db:generic-connection>
     </db:config>
 
     <!-- Shared source adapter: always create a compact JSON string BEFORE POSTing. -->

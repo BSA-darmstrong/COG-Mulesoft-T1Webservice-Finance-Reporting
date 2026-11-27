@@ -298,12 +298,12 @@ output application/json indent=false
                 <set-variable variableName="endpoint" value="/Api/T1/WS/v1/Ledger/ListAccountsByLedgerName"/>
                 <set-variable variableName="requestObject" value="#[{Items: [{LedgerName: vars.ledgerName, Status: vars.recordStatus, Search: '', AccountsWithABalance: false}]}]"/>
                 <flow-ref name="t1-post-json"/>
-                <db:select config-ref="postgres" target="ledgerEnumeration">
+                <db:select config-ref="postgres" target="ledgerEnumeration" targetValue="#[output application/java --- payload]">
                     <db:sql>SELECT stage.ledger_accounts(CAST(:run AS uuid),:ledger,:status,CAST(:response AS jsonb)) AS account_count</db:sql>
                     <db:input-parameters>#[{run: vars.runId, ledger: vars.ledgerName, status: vars.recordStatus, response: vars.t1RawResponse}]</db:input-parameters>
                 </db:select>
             </foreach>
-            <db:select config-ref="postgres" target="ledgerAccounts">
+            <db:select config-ref="postgres" target="ledgerAccounts" targetValue="#[output application/java --- payload]">
                 <db:sql>SELECT * FROM ops.ledger_pending_accounts(CAST(:run AS uuid),:ledger)</db:sql>
                 <db:input-parameters>#[{run: vars.runId, ledger: vars.ledgerName}]</db:input-parameters>
             </db:select>
@@ -311,7 +311,7 @@ output application/json indent=false
                 <set-variable variableName="requestObject" value="#[{Items: (if (payload is Array) payload else [payload]) map (a) -> {LedgerName: a.ledger_name, AccountNumber: a.account_number_internal}}]"/>
                 <set-variable variableName="endpoint" value="/Api/T1/WS/v1/Ledger/PeriodBalancesByLedgerName"/>
                 <flow-ref name="t1-post-json"/>
-                <db:select config-ref="postgres" target="ledgerBatch">
+                <db:select config-ref="postgres" target="ledgerBatch" targetValue="#[output application/java --- payload]">
                     <db:sql>SELECT stage.ledger_balances(CAST(:run AS uuid),CAST(:requested AS jsonb),CAST(:response AS jsonb)) AS accounts_received</db:sql>
                     <db:input-parameters>#[{run: vars.runId, requested: write(vars.requestObject.Items,'application/json',{indent: false}) as String, response: vars.t1RawResponse}]</db:input-parameters>
                 </db:select>
