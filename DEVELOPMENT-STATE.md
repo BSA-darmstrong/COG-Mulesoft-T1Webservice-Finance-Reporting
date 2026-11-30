@@ -21,7 +21,7 @@ Power BI prototype, not production.
   calculations and Statutory Capital Works classification mappings. It refreshes without direct TechnologyOne authentication.
 - Observed TEST dashboard: Q1 YTD budget $1,146,927.00; actual $1,110,948.53; variance $35,978.47. **Not reconciled to Finance figures.**
 
-### RaaS reconciliation milestone (30 Nov 2026): utility delivered, live run PENDING
+### RaaS reconciliation milestone (30 Nov 2026): live TEST run COMPLETE; commitment exceptions and ingestion design next
 
 - Operator discovery (TEST): custom RaaS `COGFinanceLedgerExtractionTest` returns 206,639 rows in about 3.1 s, same count as generation 3
   (outstanding item 3 candidate; not an approved replacement). Details: [docs/raas-reconciliation.md](docs/raas-reconciliation.md).
@@ -31,8 +31,14 @@ Power BI prototype, not production.
   commitment consistency/mapping checks (no cross-period sums, no assumed totals), payload/encoding capture, per-hypothesis residuals with
   a non-verifying equivalence status, authentication isolated in `SessionCookieAuth` (temporary cookie; supported identity to be investigated
   separately), and operator script `tools/Run-RaasReconciliation.ps1` (masked prompts, process-scoped secrets, ignored output folder).
-- **Not done:** the live comparison (no session cookie or DB login in the development session). Next step: operator runs the command in the doc,
-  records the report there, and decides on the source-drift split (needs a fresh pipeline snapshot close to the RaaS call).
+- **Live result (operator, TEST, one run; technical only, not Finance sign-off):** 206,639 records both sides, all identities matched, AMOUNT = debit - credit,
+  running sum = balance, UNITS = units1, six commitment categories constant per account; sum of six = CommitmentTotal for 32,688 of 32,714 accounts
+  (**26 exceptions open**); 5,772 ms; gzip 1,513,877 B to 74 MB decoded. Detail: [docs/raas-reconciliation.md](docs/raas-reconciliation.md).
+- Increment 3: [docs/raas-ingestion-design.md](docs/raas-ingestion-design.md) (gap analysis vs the snapshot/Power BI contract, proposed staging mapping, memory
+  options A-D; proposals only), `--investigate-commitments` and `--save-raas` in the utility (`-InvestigateCommitments -SaveRaas` in the operator script),
+  and KC-24..KC-29 in the knowledge register. 30 offline tests pass.
+- **Next:** operator runs the investigation once (one RaaS GET, no standard extraction), then record aggregates in KC-27; confirm Power BI column usage;
+  benchmark paging (option A) vs streaming (B); supported TEST integration identity is a separate workstream.
 - Unverified assumptions: RaaS envelope shape; PERIOD and ledger-name mapping (measured by the tool); AMOUNT semantics (tested by the tool).
 
 ### Cursor-retention fix history (ledger flow)

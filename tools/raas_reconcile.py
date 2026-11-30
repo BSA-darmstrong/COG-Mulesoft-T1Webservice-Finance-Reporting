@@ -49,6 +49,17 @@ FROM finance.v_ledger_current
 WHERE source_environment = {env}
 ORDER BY ledger_name, account_number_internal, period_sequence_number"""
 
+ACCOUNT_SQL = """\
+SELECT DISTINCT ON (ledger_name, account_number_internal)
+       ledger_name, account_number_internal, status, chart_name,
+       account_source_values->>'CommitmentTotal' AS commitment_total,
+       account_source_values->>'BalanceAmount1' AS balance_amount1,
+       account_source_values->>'TotalBalance' AS total_balance,
+       account_source_values->>'BalanceUnits1' AS balance_units1
+FROM finance.v_ledger_current
+WHERE source_environment = {env}
+ORDER BY ledger_name, account_number_internal"""
+
 SAMPLE = 10
 
 # Exact API field names, truncated ones included, as exposed by the Data Model (Default Display).
@@ -457,6 +468,100 @@ def commitment_report(raas, snap, ledger_map, pairs, mapping_override=None):
     return rep
 
 
+def fetch_accounts(psql, env_name):
+    """Account-level retained source values (one row per account), read-only. No account names are selected."""
+    sql = "BEGIN READ ONLY; COPY (%s) TO STDOUT WITH (FORMAT csv, HEADER true); COMMIT;" % \
+          ACCOUNT_SQL.format(env=sql_literal(env_name))
+    env = dict(os.environ)
+    env["PGOPTIONS"] = (env.get("PGOPTIONS", "") + " -c default_transaction_read_only=on").strip()
+    r = subprocess.run([psql, "-X", "-q", "-v", "ON_ERROR_STOP=1", "-w", "-c", sql],
+                       capture_output=True, text=True, encoding="utf-8", env=env)
+    if r.returncode != 0:
+        raise RuntimeError("psql failed: %s" % r.stderr.strip()[:500])
+    return r.stdout
+
+
+def parse_accounts(csv_text):
+    out = {}
+    for row in csv.DictReader(io.StringIO(csv_text)):
+        out[(row["ledger_name"], row["account_number_internal"])] = {
+            "status": row["status"], "chart": row["chart_name"], "commitment_total": dec(row["commitment_total"]),
+            "balance_amount1": dec(row["balance_amount1"]), "total_balance": dec(row["total_balance"])}
+    return out
+
+
+def investigate_commitment_exceptions(raas, ledger_map, accounts):
+    """Explain accounts where the sum of the six RaaS categories differs from the snapshot CommitmentTotal.
+
+    Returns {"summary": sanitised aggregates, "detail": per-account rows (LOCAL ONLY: contains financial values)}.
+    Patterns are descriptive observations, not explanations; nothing here assumes the six categories should sum to the total.
+    """
+    by_acct = defaultdict(lambda: defaultdict(set))
+    for r in raas:
+        for f, v in r["commitments"].items():
+            if v is not None:
+                by_acct[(ledger_map.get(r["ledger"], r["ledger"]), r["account"])][f].add(v)
+    detail, comparable, base_rel = [], 0, Counter()
+    for acct, d in by_acct.items():
+        meta = accounts.get(acct)
+        if not meta or meta["commitment_total"] is None or len(d) != len(COMMITMENT_FIELDS) or any(len(v) != 1 for v in d.values()):
+            continue
+        comparable += 1
+        cats = {f: next(iter(v)) for f, v in d.items()}
+        s, t = sum(cats.values(), Decimal(0)), meta["commitment_total"]
+        rel = (meta["total_balance"] is not None and meta["balance_amount1"] is not None and
+               meta["total_balance"] - meta["balance_amount1"] == t)
+        if s == t:
+            base_rel["equal_accounts"] += 1
+            base_rel["equal_accounts_totalbalance_minus_balance_eq_total"] += bool(rel)
+            continue
+        diff = s - t
+        pats = []
+        if t == 0:
+            pats.append("snapshot_total_zero_raas_sum_nonzero")
+        if s == 0:
+            pats.append("raas_sum_zero_snapshot_total_nonzero")
+        for f, v in cats.items():
+            if v != 0 and abs(diff) == abs(v):
+                pats.append("diff_equals_%s_category:%s" % ("plus" if diff == v else "minus", f))
+        if any(v < 0 for v in cats.values()):
+            pats.append("negative_category_present")
+        if not pats:
+            pats.append("no_simple_pattern")
+        detail.append({
+            "ledger": acct[0], "account": acct[1], "status": meta["status"], "chart": meta["chart"],
+            "categories": {f: str(v) for f, v in cats.items()}, "sum_of_six": str(s), "snapshot_commitment_total": str(t),
+            "diff_sum_minus_total": str(diff), "patterns": pats,
+            "snapshot_totalbalance_minus_balanceamount1": (None if meta["total_balance"] is None or meta["balance_amount1"] is None
+                                                           else str(meta["total_balance"] - meta["balance_amount1"])),
+            "snapshot_internally_consistent": bool(rel),
+            "raas_sum_equals_snapshot_totalbalance_minus_balanceamount1": bool(
+                meta["total_balance"] is not None and meta["balance_amount1"] is not None and
+                s == meta["total_balance"] - meta["balance_amount1"])})
+    diffs = [Decimal(x["diff_sum_minus_total"]) for x in detail]
+    pat = Counter(p.split(":")[0] if p.startswith("diff_equals") else p for x in detail for p in x["patterns"])
+    cat_hits = Counter(p.split(":")[1] for x in detail for p in x["patterns"] if p.startswith("diff_equals"))
+    summary = {
+        "comparable_accounts": comparable, "exceptions": len(detail),
+        "by_ledger": dict(Counter(x["ledger"] for x in detail)), "by_status": dict(Counter(x["status"] for x in detail)),
+        "by_chart": dict(Counter(x["chart"] for x in detail)),
+        "net_difference_sum_minus_total": str(sum(diffs, Decimal(0))),
+        "sum_absolute_difference": str(sum((abs(x) for x in diffs), Decimal(0))),
+        "max_absolute_difference": str(max((abs(x) for x in diffs), default=Decimal(0))),
+        "min_absolute_difference": str(min((abs(x) for x in diffs), default=Decimal(0))),
+        "sign_counts": {"raas_sum_greater": sum(1 for x in diffs if x > 0), "raas_sum_less": sum(1 for x in diffs if x < 0)},
+        "pattern_counts": dict(pat), "diff_equals_category_by_field": dict(cat_hits),
+        "snapshot_internal_consistency": {
+            "exceptions_where_totalbalance_minus_balanceamount1_equals_commitmenttotal": sum(1 for x in detail if x["snapshot_internally_consistent"]),
+            "equal_accounts_where_same_relation_holds": base_rel["equal_accounts_totalbalance_minus_balance_eq_total"],
+            "equal_accounts": base_rel["equal_accounts"]},
+        "exceptions_where_raas_sum_equals_totalbalance_minus_balanceamount1":
+            sum(1 for x in detail if x["raas_sum_equals_snapshot_totalbalance_minus_balanceamount1"]),
+        "interpretation": "Descriptive only. Retained snapshot source values may or may not explain exceptions; "
+                          "source change since the snapshot cannot be excluded without a fresh pipeline snapshot."}
+    return {"summary": summary, "detail": sorted(detail, key=lambda x: (x["ledger"], x["account"]))}
+
+
 def reconcile(raas, snap, raas_total=None, snap_meta=None, commitment_map=None):
     rep = {"counts": {}, "identity": {}, "amount": {}, "units": {}, "differences": {}, "verdict": {}}
     rep["counts"].update({"raas_records": len(raas), "raas_declared_total": raas_total,
@@ -606,6 +711,10 @@ def render_markdown(rep, timing, payload=None, extraction=None):
     for f, x in cm["category_comparison"].items():
         L.append("- compare %s: %s" % (f, {k: x[k] for k in x if k != "sample"}))
     L += ["- Sum of six vs snapshot total: %s" % cm["sum_of_six_vs_snapshot_total"], "- " + cm["raas_total_commitment_counterpart"], ""]
+    if "commitment_exceptions" in rep:
+        ce = rep["commitment_exceptions"]["summary"]
+        L += ["## Commitment total exceptions (detail only in the local JSON)", ""] + \
+             ["- %s: %s" % (k, v_) for k, v_ in ce.items()] + [""]
     L += ["## Evidence", ""] + ["- interface: " + e for e in v["interface_evidence"]] + \
          ["- drift: " + e for e in v["drift_evidence"]] + ["", v["note"], ""]
     return "\n".join(L)
@@ -632,6 +741,11 @@ def main(argv=None):
     p.add_argument("--raas-file", help="saved RaaS JSON response instead of a live call")
     p.add_argument("--snapshot-csv", help="snapshot CSV instead of reading PostgreSQL")
     p.add_argument("--commitment-map", help="JSON {\"RAAS_FIELD\": \"SnapshotKey\"} explicit commitment mappings")
+    p.add_argument("--investigate-commitments", action="store_true",
+                   help="analyse accounts where the six categories do not sum to the snapshot CommitmentTotal (detail kept local)")
+    p.add_argument("--accounts-csv", help="offline account metadata CSV (see ACCOUNT_SQL) for --investigate-commitments")
+    p.add_argument("--save-raas", action="store_true",
+                   help="keep the decoded RaaS response as gzip in --out (local financial payload; ignored folder only)")
     p.add_argument("--env", default="TEST", help="source_environment in the snapshot (default TEST)")
     p.add_argument("--psql")
     p.add_argument("--timeout", type=int, default=180)
@@ -645,7 +759,8 @@ def main(argv=None):
             with open(a.commitment_map, encoding="utf-8") as f:
                 cmap = json.load(f)
         if a.raas_file:
-            with open(a.raas_file, encoding="utf-8-sig") as f:
+            opener = gzip.open if a.raas_file.endswith(".gz") else open
+            with opener(a.raas_file, "rt", encoding="utf-8-sig") as f:
                 raas_text = f.read()
         else:
             if not a.raas_url:
@@ -653,6 +768,10 @@ def main(argv=None):
                 return 2
             raas_text, ms, payload = fetch_raas(a.raas_url, SessionCookieAuth.from_environment(), a.timeout)
             timing["raas_extraction"] = ms
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        if a.save_raas and not a.raas_file:
+            with gzip.open(os.path.join(a.out, "raas-%s.json.gz" % stamp), "wt", encoding="utf-8") as f:
+                f.write(raas_text)
         t0 = time.perf_counter()
         ex = parse_raas(raas_text)  # RaasError (e.g. CPM0014) is reported by the handler below
         timing["raas_parse"] = (time.perf_counter() - t0) * 1000.0
@@ -671,6 +790,14 @@ def main(argv=None):
         t0 = time.perf_counter()
         rep = reconcile(ex["rows"], snap, ex["total"], meta, cmap)
         timing["reconciliation"] = (time.perf_counter() - t0) * 1000.0
+        if a.investigate_commitments:
+            if a.accounts_csv:
+                with open(a.accounts_csv, encoding="utf-8-sig", newline="") as f:
+                    acct_text = f.read()
+            else:
+                acct_text = fetch_accounts(find_psql(a.psql), a.env)
+            lm = map_ledgers(ex["rows"], snap)[0]
+            rep["commitment_exceptions"] = investigate_commitment_exceptions(ex["rows"], lm, parse_accounts(acct_text))
     except RaasError as e:
         print("RaaS did not return a usable DataSet: %s" % e, file=sys.stderr)
         return 2
@@ -679,7 +806,6 @@ def main(argv=None):
         return 2
     rep["timing_ms"], rep["payload"] = timing, payload
     rep["response_contract"] = {k: ex[k] for k in ("contract_issues", "messages", "codes", "field_coverage")}
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     with open(os.path.join(a.out, "recon-%s.json" % stamp), "w", encoding="utf-8") as f:
         json.dump(rep, f, indent=2, default=str)
     md = render_markdown(rep, timing, payload, ex)

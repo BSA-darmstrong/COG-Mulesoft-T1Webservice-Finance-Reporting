@@ -1,6 +1,13 @@
 # RaaS vs PostgreSQL snapshot reconciliation
 
-Status (30 Nov 2026): **utility (v2: response contract, 12 fields, commitments, payload, operator script) offline-tested; the live reconciliation has NOT been run.** This session had no TEST session
+Status (30 Nov 2026): **live TEST reconciliation completed** (operator-run, one run, existing session cookie). Technical reconciliation against the
+published generation 3 snapshot only: not Finance sign-off, not production approval, and RaaS is a candidate source, not a replacement.
+
+Live results: 206,639 records both sides; all identities matched, zero duplicate/missing/unexpected; PERIOD = source_period; AMOUNT = debit minus
+credit on all rows; running sum of AMOUNT reproduces balance on all rows; UNITS = units1 on all rows; six commitment categories consistent across
+periods for all 32,714 accounts; their sum equals CommitmentTotal for 32,688 accounts (**26 exceptions, not yet investigated**); extraction 5,772 ms;
+gzip 1,513,877 bytes, decoded 73,949,777 bytes; no response contract issues. Follow-ups: [ingestion design and gap analysis](raas-ingestion-design.md),
+commitment exceptions via `-InvestigateCommitments -SaveRaas`, sanitised lessons in KC-24..KC-29.
 cookie and no database login, so no live figures appear here. Run the command below and paste the generated report into this file.
 
 ## Candidate under test

@@ -210,6 +210,56 @@ class Commitments(unittest.TestCase):
         self.assertEqual(s[0]["period_commitments"], {})
 
 
+class CommitmentExceptions(unittest.TestCase):
+    def build(self, cats_by_acct, totals):
+        raas, accounts = [], {}
+        for (acct, cats), (total, tb, ba, status) in zip(cats_by_acct.items(), totals):
+            for p in (1, 2):
+                raas.append(raas_row("L1", acct, 202500 + p, D(1), commitments=dict(zip(CF, cats))))
+            accounts[("L1", acct)] = {"status": status, "chart": "JOBCHRT2", "commitment_total": total,
+                                      "total_balance": tb, "balance_amount1": ba}
+        return raas, accounts
+
+    def test_patterns_and_aggregates(self):
+        z = [D(0)] * 6
+        raas, accounts = self.build(
+            {"OK": [D(1), D(2)] + z[:4],          # sums to 3, equals total: not an exception
+             "EXTRA": [D(5)] + z[:5],             # sum 5, total 0 -> snapshot_total_zero
+             "ONECAT": [D(7), D(3)] + z[:4],      # sum 10, total 3 -> diff +7 == first category
+             "NEG": [D(-4), D(1)] + z[:4]},       # sum -3, total 2 -> diff -5, negative present, no simple pattern
+            [(D(3), D(3), D(0), "A"), (D(0), D(0), D(0), "I"), (D(3), D(10), D(7), "A"), (D(2), D(9), D(7), "A")])
+        out = rr.investigate_commitment_exceptions(raas, {"L1": "L1"}, accounts)
+        s = out["summary"]
+        self.assertEqual((s["comparable_accounts"], s["exceptions"]), (4, 3))
+        self.assertEqual(s["net_difference_sum_minus_total"], "7")       # 5 + 7 - 5
+        self.assertEqual(s["sum_absolute_difference"], "17")
+        self.assertEqual(s["max_absolute_difference"], "7")
+        self.assertEqual(s["sign_counts"], {"raas_sum_greater": 2, "raas_sum_less": 1})
+        self.assertEqual(s["by_status"], {"I": 1, "A": 2})
+        self.assertIn("snapshot_total_zero_raas_sum_nonzero", s["pattern_counts"])
+        self.assertEqual(s["pattern_counts"]["diff_equals_plus_category"], 2)   # EXTRA and ONECAT
+        self.assertIn("negative_category_present", s["pattern_counts"])
+        self.assertEqual(s["snapshot_internal_consistency"]["equal_accounts"], 1)
+        self.assertEqual(len(out["detail"]), 3)
+
+    def test_inconsistent_or_missing_accounts_are_not_compared(self):
+        raas, accounts = self.build({"A": [D(1)] * 6}, [(D(6), D(6), D(0), "A")])
+        raas[1]["commitments"][CF[0]] = D(2)      # inconsistent across periods
+        s = rr.investigate_commitment_exceptions(raas, {"L1": "L1"}, accounts)["summary"]
+        self.assertEqual(s["comparable_accounts"], 0)
+
+    def test_parse_accounts_exact(self):
+        t = "ledger_name,account_number_internal,status,chart_name,commitment_total,balance_amount1,total_balance,balance_units1\nL1,A,A,JOBCHRT2,1.10,2.20,3.30,0\n"
+        a = rr.parse_accounts(t)[("L1", "A")]
+        self.assertEqual(a["total_balance"] - a["balance_amount1"], a["commitment_total"])
+
+    def test_account_sql_selects_no_names_and_is_read_only(self):
+        sql = rr.ACCOUNT_SQL.lower()
+        self.assertNotIn("accountname", sql)
+        for bad in ("insert", "update", "delete", "drop", "alter", "truncate", "grant", "create"):
+            self.assertNotIn(bad, sql.replace("(", " ").replace(")", " ").split())
+
+
 class _Handler(http.server.BaseHTTPRequestHandler):
     body = b""
     seen = {}

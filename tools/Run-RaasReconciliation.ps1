@@ -23,7 +23,9 @@ param(
     [string]$PgUser = 'powerbi_finance',
     [string]$Environment = 'TEST',
     [string]$OutDir = 'tmp\raas-reconciliation',
-    [string]$CommitmentMap
+    [string]$CommitmentMap,
+    [switch]$InvestigateCommitments,   # analyse the commitment-total exceptions (detail stays in the local JSON)
+    [switch]$SaveRaas                  # keep a gzip copy of the response in $OutDir (financial data; ignored folder only)
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
@@ -53,6 +55,8 @@ try {
     # 3. Live reconciliation (writes recon-<timestamp>.md/.json under $OutDir).
     $argsList = @('tools\raas_reconcile.py', '--env', $Environment, '--out', $OutDir, '--raas-url', $RaasUrl)
     if ($CommitmentMap) { $argsList += @('--commitment-map', $CommitmentMap) }
+    if ($InvestigateCommitments) { $argsList += '--investigate-commitments' }
+    if ($SaveRaas) { $argsList += '--save-raas' }
     python -B @argsList
     $code = $LASTEXITCODE
     Write-Host ""
