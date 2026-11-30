@@ -126,7 +126,7 @@ class Reconcile(unittest.TestCase):
     def test_penny_precision(self):
         snap = [snap_row("L1", "A", 1, D("0.1")), snap_row("L1", "A", 2, D("0.3"))]
         raas = [raas_row("L1", "A", "202501", D("0.1")), raas_row("L1", "A", "202502", D("0.1") + D("0.2"))]
-        self.assertEqual(rr.reconcile(raas, snap)["differences"]["amount_vs_balance_mismatches"], 0)
+        self.assertEqual(rr.reconcile(raas, snap)["differences"]["amount_vs_expected_mismatches"], 0)
 
     def test_movement_semantics_detected_with_residuals_reported_per_hypothesis(self):
         snap = [snap_row("L1", "A", s, b) for s, b in ((1, D(10)), (2, D(25)), (3, D(25)), (4, D(40)))]
@@ -253,11 +253,203 @@ class CommitmentExceptions(unittest.TestCase):
         a = rr.parse_accounts(t)[("L1", "A")]
         self.assertEqual(a["total_balance"] - a["balance_amount1"], a["commitment_total"])
 
-    def test_account_sql_selects_no_names_and_is_read_only(self):
+    def test_account_sql_reads_only_the_published_view_and_is_read_only(self):
         sql = rr.ACCOUNT_SQL.lower()
-        self.assertNotIn("accountname", sql)
+        self.assertIn("from finance.v_ledger_current", sql)
+        self.assertNotIn("finance.job_master", sql)      # the reader role sees views only; no reference-table access
         for bad in ("insert", "update", "delete", "drop", "alter", "truncate", "grant", "create"):
             self.assertNotIn(bad, sql.replace("(", " ").replace(")", " ").split())
+
+
+META_NAMES = rr.TEXT_META_FIELDS
+
+
+def full_record(acct="000001", period=202601, **over):
+    rec = {"LEDGERNAME": "27JLACT", "INTERNALACCOUNT": acct, "ACCOUNTSHORTDESCRIPTION": "s", "PERIOD": period,
+           "AMOUNT": 5.5, "UNITS": 1, "AMOUNT2": 2.25, "UNITS2": 3,
+           "ACCOUNT": "01-00123-0004-005", "ACCOUNTDESCRIPTION": "Road works", "CHARTNAME": "JOBCHRT2",
+           "LEDGERACCOUNTSTATUS": "A", "SECTION": "01", "JOB": "00123", "ACCOUNTTYPE": "0004",
+           "NATURALACCOUNTCOMPONENT": "005", "JOBDESCRIPTION": "Resurface", "DIRECTORATE": "D1",
+           "DIRECTORATEDESCRIPTION": "Infra", "PROGRAM": "P1", "PROGRAMDESCRIPTION": "Roads", "SUBPROGRAM": "S1",
+           "SUBPROGRAMDESCRIPTION": "Sealing", "JOBCLASSIFICATION": "007", "JOBCLASSIFICATIONDESCRIPTION": "Capital"}
+    for f in rr.COMMITMENT_FIELDS:
+        rec[f] = 0
+    rec.update(over)
+    return rec
+
+
+def acct_meta(**over):
+    m = {"status": "A", "chart": "JOBCHRT2", "commitment_total": D(0), "balance_amount1": D(0), "total_balance": D(0),
+         "external": "01-00123-0004-005", "components": ["01", "00123", "0004", "005"], "job_candidate": "00123",
+         "account_name": "Road works", "account_name2": None, "job_number": "00123", "job_description": "Resurface",
+         "classification_code": "007", "classification_description": "Capital"}
+    m.update(over)
+    return m
+
+
+class ExpandedContract(unittest.TestCase):
+    def parse(self, records):
+        return rr.parse_raas(envelope(records))
+
+    def test_31_fields_present_and_strings_preserved(self):
+        r = self.parse([full_record()])
+        self.assertEqual(len(rr.EXPECTED_FIELDS), 31)
+        self.assertEqual(r["field_coverage"]["missing_or_partial"], {})
+        self.assertEqual(r["field_coverage"]["unexpected_fields"], [])
+        m = r["rows"][0]["meta"]
+        self.assertEqual((m["JOB"], m["JOBCLASSIFICATION"], m["SECTION"], m["ACCOUNT"]), ("00123", "007", "01", "01-00123-0004-005"))
+        self.assertEqual(r["rows"][0]["amount2"], D("2.25"))
+        self.assertEqual(r["rows"][0]["units2"], D(3))
+        self.assertEqual(r["contract_issues"], [])
+
+    def test_metadata_text_is_not_stripped(self):
+        r = self.parse([full_record(ACCOUNTDESCRIPTION="  padded ")])
+        self.assertEqual(r["rows"][0]["meta"]["ACCOUNTDESCRIPTION"], "  padded ")
+
+    def test_json_number_for_a_code_is_reported_not_silently_accepted(self):
+        r = self.parse([full_record(JOB=123)])
+        self.assertTrue(any("JOB returned as a JSON number" in i for i in r["contract_issues"]))
+
+    def test_missing_expanded_fields_are_reported_not_fatal(self):
+        rec = full_record()
+        del rec["DIRECTORATE"]
+        r = self.parse([rec])
+        self.assertIn("DIRECTORATE", r["field_coverage"]["missing_or_partial"])
+
+    def snapshot_for(self, acct="000001"):
+        return [snap_row("27JLACT", acct, s, D(s)) for s in (1, 2)]
+
+    def run_report(self, records, accounts, snap=None):
+        raas = rr.parse_raas(envelope(records))["rows"]
+        snap = snap or self.snapshot_for()
+        return rr.reconcile(raas, snap, len(raas), None, None, accounts)
+
+    def recs(self):
+        return [full_record(period=202501), full_record(period=202502)]
+
+    def test_all_exact_supports_removal_observations(self):
+        rep = self.run_report(self.recs(), {("27JLACT", "000001"): acct_meta()})
+        comps = rep["metadata"]["comparisons"]
+        for name in ("ACCOUNT_vs_external", "CHARTNAME_vs_chart", "JOB_vs_job_number", "JOBCLASSIFICATION_vs_classification_code"):
+            self.assertEqual(comps[name]["counts"], {"exact": 1}, name)
+        self.assertEqual(rep["metadata"]["external_account_parse"],
+                         {"accounts": 1, "account_split_equals_snapshot_raw_components": 1})
+        a = rep["expanded_contract_assessment"]
+        self.assertEqual(a["separate_account_enumeration"]["evidence"], "SUPPORTED_BY_THIS_RUN")
+        self.assertEqual(a["external_account_parsing"]["evidence"], "SUPPORTED_BY_THIS_RUN")
+        self.assertEqual(a["separate_classification_lookup"]["evidence"], "SUPPORTED_BY_THIS_RUN")
+        self.assertIn("period_sequence_number", " ".join(a["still_unavailable_not_fabricated"]))
+
+    def test_leading_zero_loss_is_a_difference(self):
+        recs = [dict(r, JOBCLASSIFICATION="7") for r in self.recs()]
+        rep = self.run_report(recs, {("27JLACT", "000001"): acct_meta()})
+        self.assertEqual(rep["metadata"]["comparisons"]["JOBCLASSIFICATION_vs_classification_code"]["counts"], {"different": 1})
+        self.assertEqual(rep["expanded_contract_assessment"]["separate_classification_lookup"]["evidence"], "NOT_ESTABLISHED")
+
+    def test_trim_only_and_population_differences_are_separated(self):
+        recs = [dict(r, ACCOUNTDESCRIPTION="Road works ", JOBDESCRIPTION="") for r in self.recs()]
+        rep = self.run_report(recs, {("27JLACT", "000001"): acct_meta()})
+        c = rep["metadata"]["comparisons"]
+        self.assertEqual(c["ACCOUNTDESCRIPTION_vs_account_name"]["counts"], {"trim_only": 1})
+        self.assertEqual(c["JOBDESCRIPTION_vs_job_description"]["counts"], {"snapshot_only": 1})
+        self.assertEqual(rep["expanded_contract_assessment"]["separate_classification_lookup"]["evidence"], "NOT_ESTABLISHED")
+
+    def test_inconsistent_metadata_across_periods_detected(self):
+        recs = self.recs()
+        recs[1]["JOB"] = "00999"
+        rep = self.run_report(recs, {("27JLACT", "000001"): acct_meta()})
+        self.assertEqual(rep["metadata"]["consistency_and_completeness"]["JOB"]["accounts_inconsistent_across_periods"], 1)
+
+    def test_status_crosstab_not_assumed(self):
+        rep = self.run_report(self.recs(), {("27JLACT", "000001"): acct_meta()})
+        x = rep["metadata"]["status_crosstab"]
+        self.assertEqual(x["raas_value|snapshot_status"], {"A|A": 1})
+        self.assertTrue(x["one_to_one"])
+        rep = self.run_report([dict(r, LEDGERACCOUNTSTATUS="Active") for r in self.recs()], {("27JLACT", "000001"): acct_meta()})
+        self.assertEqual(rep["metadata"]["status_crosstab"]["raas_value|snapshot_status"], {"Active|A": 1})   # observed, not mapped
+
+    def test_component_matrix_finds_snapshot_index_by_measurement(self):
+        rep = self.run_report(self.recs(), {("27JLACT", "000001"): acct_meta()})
+        job = rep["metadata"]["component_fields_vs_snapshot_raw_components"]["JOB"]
+        self.assertEqual(job["exact_by_snapshot_component_index"][2], 1)
+        self.assertEqual(job["exact_by_snapshot_component_index"][1], 0)
+
+    def test_account_missing_from_snapshot_is_counted(self):
+        rep = self.run_report(self.recs(), {})
+        self.assertEqual(rep["metadata"]["comparisons"]["ACCOUNT_vs_external"]["counts"], {"no_snapshot_account": 1})
+
+    def test_amount2_and_units2_use_the_second_set(self):
+        snap = self.snapshot_for()
+        for r in snap:
+            r["debit2"], r["credit2"], r["balance2"], r["units2"] = D("3.25"), D("1"), D("2.25"), D(3)
+        recs = [full_record(period=202501, AMOUNT2=2.25), full_record(period=202502, AMOUNT2=2.25)]
+        rep = self.run_report(recs, {("27JLACT", "000001"): acct_meta()}, snap)
+        h = rep["amount2"]["hypotheses"]
+        self.assertEqual(h["debit_minus_credit"]["exact"], 2)       # 3.25 - 1 = 2.25
+        self.assertEqual(h["balance"]["exact"], 2)                  # balance2 = 2.25 (ties are reported, not resolved)
+        self.assertEqual(rep["amount2"]["units2_field_exact"], 2)
+
+    def test_period_sequence_evidence_does_not_fabricate(self):
+        snap = [snap_row("L", "A", s, D(1)) for s in (1, 2, 3)]
+        e = rr.period_sequence_evidence(snap)
+        self.assertTrue(e["period_to_sequence_is_function"] and e["order_by_period_agrees_with_sequence"])
+        snap[1]["period_seq"] = "99"
+        self.assertFalse(rr.period_sequence_evidence(snap)["order_by_period_agrees_with_sequence"])
+
+    def test_accounts_csv_old_shape_still_parses_and_new_shape_keeps_strings(self):
+        old = "ledger_name,account_number_internal,status,chart_name,commitment_total,balance_amount1,total_balance,balance_units1\nL,A,A,C,0,0,0,0\n"
+        self.assertIsNone(rr.parse_accounts(old)[("L", "A")]["external"])
+        hdr = ("ledger_name,account_number_internal,status,chart_name,account_number_external,raw_components,job_number_candidate,"
+               "account_name,account_name2,job_number,job_description,classification_code,classification_description,"
+               "commitment_total,balance_amount1,total_balance,balance_units1")
+        row = 'L,A,A,C,01-00123,"[""01"",""00123""]",00123,N,,00123,JD,007,CD,0,0,0,0'
+        a = rr.parse_accounts(hdr + "\n" + row + "\n")[("L", "A")]
+        self.assertEqual((a["components"], a["job_number"], a["classification_code"]), (["01", "00123"], "00123", "007"))
+        self.assertIsNone(a["account_name2"])
+
+
+class ExpectedAmount(unittest.TestCase):
+    def movement_dataset(self):
+        snap = []
+        for s, (dr, cr, bal) in enumerate(((D(10), D(0), D(10)), (D(5), D(0), D(15)), (D(0), D(3), D(12))), 1):
+            r = snap_row("L1", "A", s, bal)
+            r["debit"], r["credit"] = dr, cr
+            snap.append(r)
+        raas = [raas_row("L1", "A", r["source_period"], r["debit"] - r["credit"]) for r in snap]
+        return raas, snap
+
+    def test_movement_is_no_difference_when_expected_is_debit_minus_credit(self):
+        raas, snap = self.movement_dataset()
+        rep = rr.reconcile(raas, snap, 3, None, None, None, "debit_minus_credit")
+        self.assertEqual(rep["differences"]["amount_vs_expected_mismatches"], 0)
+        self.assertEqual(rep["verdict"]["classification"], "NO_DIFFERENCE")
+        self.assertEqual(rep["verdict"]["equivalence"]["hypothesis"], "debit_minus_credit")
+        self.assertEqual(rep["amount"]["hypotheses"]["cumulative_sum_of_amount"]["exact"], 3)
+
+    def test_same_data_is_a_difference_when_balance_is_expected(self):
+        raas, snap = self.movement_dataset()
+        rep = rr.reconcile(raas, snap, 3)          # default expectation: balance
+        self.assertEqual(rep["verdict"]["classification"], "INTERFACE_DIFFERENCE_SUSPECTED")
+
+    def test_departure_from_expected_quantity_is_reported(self):
+        raas, snap = self.movement_dataset()
+        raas[1]["amount"] += D("0.01")
+        rep = rr.reconcile(raas, snap, 3, None, None, None, "debit_minus_credit")
+        self.assertEqual(rep["differences"]["amount_vs_expected_mismatches"], 1)
+        self.assertEqual(rep["verdict"]["equivalence"]["status"], "NOT_ESTABLISHED")
+
+    def test_invalid_expectation_rejected(self):
+        raas, snap = self.movement_dataset()
+        with self.assertRaises(ValueError):
+            rr.reconcile(raas, snap, 3, None, None, None, "other")
+
+
+class EvidencePreservation(unittest.TestCase):
+    def test_reports_are_created_exclusively(self):
+        src = Path(rr.__file__).read_text(encoding="utf-8")
+        self.assertIn('"recon-%s.json" % stamp), "x"', src)
+        self.assertIn('"raas-%s.json.gz" % stamp), "xt"', src)
+        self.assertNotIn('"recon-%s.json" % stamp), "w"', src)
 
 
 class _Handler(http.server.BaseHTTPRequestHandler):

@@ -24,6 +24,7 @@ param(
     [string]$Environment = 'TEST',
     [string]$OutDir = 'tmp\raas-reconciliation',
     [string]$CommitmentMap,
+    [ValidateSet('debit_minus_credit','balance')][string]$ExpectedAmount = 'debit_minus_credit',  # AMOUNT mapping under test (established by the first live run)
     [switch]$InvestigateCommitments,   # analyse the commitment-total exceptions (detail stays in the local JSON)
     [switch]$SaveRaas                  # keep a gzip copy of the response in $OutDir (financial data; ignored folder only)
 )
@@ -44,7 +45,16 @@ if ($RaasUrl -notmatch '^https://') { throw 'RaaS URL must be https://' }
 python -B -m unittest tests.test_raas_reconcile
 if ($LASTEXITCODE -ne 0) { throw 'Offline tests failed; not running live.' }
 
-$cookie = $null; $pw = $null
+# Evidence preservation: hash every existing file in the output folder now and prove afterwards that none changed.
+# The tool creates new timestamped files only (exclusive creation) and never overwrites.
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$before = @{}
+Get-ChildItem -Path $OutDir -File -ErrorAction SilentlyContinue | ForEach-Object {
+    $before[$_.FullName] = (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash
+}
+Write-Host ('Existing evidence files in {0}: {1} (will be verified unchanged)' -f $OutDir, $before.Count)
+Write-Host 'Expanded contract: 31 fields. The tool needs roughly 1.5 GB RAM at this payload size; close other heavy applications.'
+
 try {
     # 2. Secrets: masked prompts, process-scoped environment only.
     $env:T1_SESSION_COOKIE = ConvertFrom-Secure (Read-Host 'TEST session cookie (Cookie header value)' -AsSecureString)
@@ -53,7 +63,8 @@ try {
     $env:PGHOST = $PgHost; $env:PGPORT = "$PgPort"; $env:PGDATABASE = $PgDatabase; $env:PGUSER = $PgUser
 
     # 3. Live reconciliation (writes recon-<timestamp>.md/.json under $OutDir).
-    $argsList = @('tools\raas_reconcile.py', '--env', $Environment, '--out', $OutDir, '--raas-url', $RaasUrl)
+    $argsList = @('tools\raas_reconcile.py', '--env', $Environment, '--out', $OutDir, '--raas-url', $RaasUrl,
+                  '--expected-amount', $ExpectedAmount)
     if ($CommitmentMap) { $argsList += @('--commitment-map', $CommitmentMap) }
     if ($InvestigateCommitments) { $argsList += '--investigate-commitments' }
     if ($SaveRaas) { $argsList += '--save-raas' }
@@ -66,6 +77,10 @@ try {
         default { Write-Host ('Result {0}: reconciliation could not run (see message above).' -f $code) }
     }
     Write-Host "Report folder: $(Resolve-Path $OutDir -ErrorAction SilentlyContinue)"
+    $changed = @($before.Keys | Where-Object {
+        -not (Test-Path -LiteralPath $_) -or (Get-FileHash -Algorithm SHA256 -LiteralPath $_).Hash -ne $before[$_] })
+    if ($changed.Count -gt 0) { Write-Warning ('Previously captured evidence CHANGED or is missing: {0}' -f ($changed -join ', ')) }
+    else { Write-Host ('Previously captured evidence preserved: {0} files verified by SHA-256.' -f $before.Count) }
 }
 finally {
     # 4. Always clear secrets from this process.

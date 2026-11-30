@@ -1,6 +1,6 @@
 # Finance acceptance requirements
 
-Updated: 26 November 2026 (Australia/Perth). Status: open handover register;
+Updated: 30 November 2026 (Australia/Perth). Status: open handover register;
 no Finance financial acceptance is implied. Phase 2 technical implementation/offline testing is now authorised and implemented;
 existing-system migration and live execution remain separately gated.
 
@@ -49,6 +49,7 @@ for developing the technical pipeline.
 | FIN-06 | Confirm reporting amount basis, precision and units. | API exposes Balance2/Debit2/Credit2 and Units1/Units2. Preserve supported source values rather than silently select or discard an amount basis. | Compare both amount sets and units where populated; agree reporting basis and rounding presentation. |
 | FIN-07 | Accept amended-budget and historical snapshot presentation. | Technical plan preserves immutable snapshots and records applied mapping/configuration versions. Finance has not selected a business comparison convention. | Compare before/after budget amendments; confirm prior snapshots and their classifications remain reproducible. |
 | FIN-08 | Agree reconciliation report, cutoff, scope and financial acceptance tolerances. | Existing 9,681 jobs/180 classifications are operator observations, not financial sign-off. Source and target comparisons must use matching scope/cutoff. | Finance supplies/selects reference reports and assesses job/account/period totals, exceptions and explanations. |
+| FIN-09 | Investigate and accept or reject the 26 commitment-total discrepancies between the RaaS commitment categories and the existing snapshot `CommitmentTotal`; assess materiality. | **Recorded at handover, unresolved (operator-reported figures from the commitment-exception investigation, TEST, 30 Nov 2026):** 26 exceptions, all active 27JLACT accounts; net difference -$3,558.27; sum of absolute differences $6,858.27; maximum individual difference $1,650.00 (sign convention of the net figure: as reported by the investigation output). The sum of the six RaaS categories equals `CommitmentTotal` for 32,688 of 32,714 accounts. Cause not established (a total that includes something outside the six categories, a source change since generation 3, or another definition difference are all possible). Technical development continues with the exceptions explicitly open; the three Total/Travel commitment fields remain excluded (database execution errors). | Finance reviews the 26 accounts (list held locally in `tmp/`, not in Git), explains the differences, decides materiality against its tolerance, and accepts, rejects or requests a change. **Finance materiality assessment and acceptance outstanding.** |
 
 ## Reconciliation and handover package
 

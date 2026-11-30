@@ -35,6 +35,23 @@ output folder inside a git work tree unless git ignores it. Result 0 = exact, 1 
 **Authentication is temporary and isolated.** Only SessionCookieAuth in the tool knows about the cookie; fetch_raas accepts any object with
 headers(). When a dedicated TEST integration identity exists, replace that one class. No other authentication is implemented.
 
+## Final expanded-contract run (31 fields)
+
+Ready to run; **not yet run**. Same command as above; the endpoint URL is unchanged because the extra fields come from the Default Display
+columns. Recommended switches: `-SaveRaas` (gzip copy of the response in the ignored output folder, so analysis can be repeated offline) and
+`-InvestigateCommitments` (aggregates plus local-only per-account detail for the 26 known exceptions). The default
+`-ExpectedAmount debit_minus_credit` encodes the mapping established by the first live run; pass `balance` to reproduce the original comparison.
+
+What is new in the report: response-contract coverage for all 31 fields (JSON-number codes flagged); AMOUNT2/UNITS2 hypotheses with residuals;
+account-level metadata comparison (ACCOUNT, CHARTNAME, status crosstab, ACCOUNTDESCRIPTION, JOB and classification fields against the snapshot's
+retained account metadata and job context, component position matrices, ACCOUNT-split equivalence); period sequence evidence (never fabricated); and
+an assessment of whether the contract removes separate enumeration, external-account parsing and classification lookups
+(SUPPORTED_BY_THIS_RUN or NOT_ESTABLISHED, with counts). The runner hashes the existing files in the output folder before and after and warns if
+any previously captured evidence changed; new files use exclusive creation so nothing is overwritten. Allow about 1.5 GB RAM for the tool.
+
+The 26 commitment exceptions are recorded for Finance as FIN-09 (all active 27JLACT; net -$3,558.27; absolute $6,858.27; maximum $1,650.00).
+Finance materiality assessment and acceptance are outstanding.
+
 ## What it does
 
 - **Read-only.** Postgres is read through `psql` inside `BEGIN READ ONLY` with `default_transaction_read_only=on`; one SELECT on

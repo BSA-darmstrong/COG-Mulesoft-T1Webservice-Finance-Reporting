@@ -37,6 +37,14 @@ Power BI prototype, not production.
 - Increment 3: [docs/raas-ingestion-design.md](docs/raas-ingestion-design.md) (gap analysis vs the snapshot/Power BI contract, proposed staging mapping, memory
   options A-D; proposals only), `--investigate-commitments` and `--save-raas` in the utility (`-InvestigateCommitments -SaveRaas` in the operator script),
   and KC-24..KC-29 in the knowledge register. 30 offline tests pass.
+- Increment 4 (31-field contract, utility and runner ready; **final live comparison not yet run**): the utility compares ACCOUNT, CHARTNAME,
+  LEDGERACCOUNTSTATUS, ACCOUNTDESCRIPTION, JOB/classification fields, component positions and AMOUNT2/UNITS2 with the generation 3 snapshot and its
+  retained job context (exact strings), reports whether separate enumeration, external-account parsing and classification lookups could be removed,
+  and keeps `-ExpectedAmount debit_minus_credit` as the stated mapping. Design and register updated (ingestion design 3A, KC-30, KC-31). 49 offline
+  tests pass. Evidence files are never overwritten (exclusive creation; the runner verifies existing files by SHA-256).
+- **26 commitment exceptions (operator-reported, unresolved):** all active 27JLACT accounts; net -$3,558.27; sum of absolute differences $6,858.27;
+  maximum $1,650.00. Recorded as FIN-09 in [Finance acceptance requirements](docs/finance-acceptance-requirements.md); Finance materiality assessment
+  and acceptance outstanding; technical development continues with them open.
 - **Next:** operator runs the investigation once (one RaaS GET, no standard extraction), then record aggregates in KC-27; confirm Power BI column usage;
   benchmark paging (option A) vs streaming (B); supported TEST integration identity is a separate workstream.
 - Unverified assumptions: RaaS envelope shape; PERIOD and ledger-name mapping (measured by the tool); AMOUNT semantics (tested by the tool).

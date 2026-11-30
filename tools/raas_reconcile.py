@@ -51,7 +51,14 @@ ORDER BY ledger_name, account_number_internal, period_sequence_number"""
 
 ACCOUNT_SQL = """\
 SELECT DISTINCT ON (ledger_name, account_number_internal)
-       ledger_name, account_number_internal, status, chart_name,
+       ledger_name, account_number_internal, status, chart_name, account_number_external,
+       to_json(raw_components)::text AS raw_components, job_number_candidate,
+       account_source_values->>'AccountName' AS account_name,
+       account_source_values->>'AccountName2' AS account_name2,
+       job_context->>'job_number' AS job_number,
+       job_context->>'description' AS job_description,
+       job_context->>'classification_code' AS classification_code,
+       job_context->>'classification_description' AS classification_description,
        account_source_values->>'CommitmentTotal' AS commitment_total,
        account_source_values->>'BalanceAmount1' AS balance_amount1,
        account_source_values->>'TotalBalance' AS total_balance,
@@ -66,7 +73,17 @@ SAMPLE = 10
 CORE_FIELDS = ("LEDGERNAME", "INTERNALACCOUNT", "ACCOUNTSHORTDESCRIPTION", "PERIOD", "AMOUNT", "UNITS")
 COMMITMENT_FIELDS = ("CONTRACTCOMMITMENTAMOUNT1", "RECEIVEDPURCHASEORDERCOMMITMEN", "EXPENSECOMMITMENTAMOUNT1",
                      "PURCHASEORDERCOMMITMENTAMOUNT1", "PURCHASEREQUISITIONCOMMITMENTA", "REVENUECOMMITMENTAMOUNT1")
-EXPECTED_FIELDS = CORE_FIELDS + COMMITMENT_FIELDS
+BASELINE_FIELDS = CORE_FIELDS + COMMITMENT_FIELDS          # the 12-field contract (earlier TEST runs)
+# Expanded contract (31 fields): account metadata, job/classification hierarchy and the second amount set.
+# Text metadata is preserved as supplied (strings, never numbers: component and classification codes keep leading zeros).
+TEXT_META_FIELDS = ("ACCOUNT", "ACCOUNTDESCRIPTION", "CHARTNAME", "LEDGERACCOUNTSTATUS", "SECTION", "JOB", "ACCOUNTTYPE",
+                    "NATURALACCOUNTCOMPONENT", "JOBDESCRIPTION", "DIRECTORATE", "DIRECTORATEDESCRIPTION", "PROGRAM",
+                    "PROGRAMDESCRIPTION", "SUBPROGRAM", "SUBPROGRAMDESCRIPTION", "JOBCLASSIFICATION",
+                    "JOBCLASSIFICATIONDESCRIPTION")
+SECOND_SET_FIELDS = ("AMOUNT2", "UNITS2")
+EXPANDED_ONLY_FIELDS = TEXT_META_FIELDS + SECOND_SET_FIELDS
+EXPECTED_FIELDS = BASELINE_FIELDS + EXPANDED_ONLY_FIELDS    # 31
+COMPONENT_FIELDS = ("SECTION", "JOB", "ACCOUNTTYPE", "NATURALACCOUNTCOMPONENT", "DIRECTORATE", "PROGRAM", "SUBPROGRAM")
 # Configured in the Data Model but they cause database execution errors; they must stay excluded.
 # Reported if they ever appear (matched on normalised name).
 KNOWN_FAILING_FIELDS = ("COMMITMENTAMOUNT1TOTAL", "EXPENSECOMMITMENTAMOUNT1TOTAL", "TRAVELANDEXPENSECOMMITMENTAMOUNT1")
@@ -163,14 +180,24 @@ def parse_raas(text):
         issues.append("Key missing or not a string")
     if not isinstance(msgs, list):
         issues.append("Messages missing or not an array")
-    rows, present, bad = [], Counter(), 0
+    rows, present, bad, numeric_text = [], Counter(), 0, Counter()
     for r in body["DataSet"]:
         if not isinstance(r, dict):
             bad += 1
             continue
         u = {str(k).upper(): v for k, v in r.items()}
         present.update(u.keys())
+        meta = {}
+        for f in TEXT_META_FIELDS:
+            if f in u:
+                v = u[f]
+                if v is None or isinstance(v, str):
+                    meta[f] = sys.intern(v) if isinstance(v, str) else None   # exact text, not stripped
+                else:                       # a JSON number/boolean where text is expected: keep text, report it
+                    numeric_text[f] += 1
+                    meta[f] = str(v)
         rows.append({
+            "meta": meta, "amount2": dec(u.get("AMOUNT2")), "units2": dec(u.get("UNITS2")),
             "ledger": None if u.get("LEDGERNAME") is None else str(u["LEDGERNAME"]).strip(),
             "account": None if u.get("INTERNALACCOUNT") is None else str(u["INTERNALACCOUNT"]).strip(),
             "short_desc": u.get("ACCOUNTSHORTDESCRIPTION"),
@@ -183,6 +210,8 @@ def parse_raas(text):
     n = len(rows)
     if bad:
         issues.append("%d non-object rows in DataSet" % bad)
+    for f, c in sorted(numeric_text.items()):
+        issues.append("%s returned as a JSON number in %d rows (text expected; leading zeros may be lost at source)" % (f, c))
     coverage = {
         "present_in_all_rows": [f for f in EXPECTED_FIELDS if n and present.get(f) == n],
         "missing_or_partial": {f: "%d/%d" % (present.get(f, 0), n) for f in EXPECTED_FIELDS if present.get(f, 0) != n},
@@ -319,11 +348,14 @@ def choose_period_basis(raas, snap, ledger_map):
 HYPOTHESES = ("balance", "balance2", "debit_minus_credit", "movement_vs_prev_balance", "cumulative_sum_of_amount")
 
 
-def amount_hypotheses(pairs):
-    """Score each hypothesis for what AMOUNT is, by exact Decimal equality, with residuals.
+def amount_hypotheses(pairs, amt="amount", bal="balance", dr="debit", cr="credit", other_bal="balance2"):
+    """Score each hypothesis for what an amount field is, by exact Decimal equality, with residuals.
 
     A hypothesis' rate says how often it matched, nothing more; residual_* describe the rows it did not match.
+    Defaults score AMOUNT against the first amount set; pass amt="amount2", bal="balance2", dr="debit2", cr="credit2",
+    other_bal="balance" to score AMOUNT2 against the second set. Rows whose RaaS amount is absent are not evaluated.
     """
+    pairs = [(a, b) for a, b in pairs if a.get(amt) is not None]
     st = {k: {"exact": 0, "evaluated": 0, "residual_net": Decimal(0), "residual_max_abs": Decimal(0)} for k in HYPOTHESES}
 
     def note(name, amount, expected):
@@ -337,12 +369,12 @@ def amount_hypotheses(pairs):
             s["residual_max_abs"] = max(s["residual_max_abs"], abs(diff))
 
     for rr, sr in pairs:
-        note("balance", rr["amount"], sr["balance"])
-        note("balance2", rr["amount"], sr["balance2"])
-        note("debit_minus_credit", rr["amount"], sr["debit"] - sr["credit"])
+        note("balance", rr[amt], sr[bal])
+        note("balance2", rr[amt], sr[other_bal])     # the other amount set (name kept for report stability)
+        note("debit_minus_credit", rr[amt], sr[dr] - sr[cr])
     by_acct = defaultdict(list)
     for rr, sr in pairs:
-        by_acct[(sr["ledger"], sr["account"])].append((int(sr["period_seq"]), rr["amount"], sr["balance"]))
+        by_acct[(sr["ledger"], sr["account"])].append((int(sr["period_seq"]), rr[amt], sr[bal]))
     for seq in by_acct.values():
         seq.sort(key=lambda t: t[0])
         prev, running = None, Decimal(0)
@@ -482,11 +514,23 @@ def fetch_accounts(psql, env_name):
 
 
 def parse_accounts(csv_text):
+    """Account-level snapshot rows. Text columns stay strings (empty CSV field = NULL = None); a CSV from an older
+    query without the metadata columns still parses (those entries are None)."""
+    def text(row, k):
+        v = row.get(k)
+        return None if v in (None, "") else v
+
     out = {}
     for row in csv.DictReader(io.StringIO(csv_text)):
+        rc = text(row, "raw_components")
         out[(row["ledger_name"], row["account_number_internal"])] = {
             "status": row["status"], "chart": row["chart_name"], "commitment_total": dec(row["commitment_total"]),
-            "balance_amount1": dec(row["balance_amount1"]), "total_balance": dec(row["total_balance"])}
+            "balance_amount1": dec(row["balance_amount1"]), "total_balance": dec(row["total_balance"]),
+            "external": text(row, "account_number_external"), "components": json.loads(rc) if rc else None,
+            "job_candidate": text(row, "job_number_candidate"), "account_name": text(row, "account_name"),
+            "account_name2": text(row, "account_name2"), "job_number": text(row, "job_number"),
+            "job_description": text(row, "job_description"), "classification_code": text(row, "classification_code"),
+            "classification_description": text(row, "classification_description")}
     return out
 
 
@@ -562,7 +606,180 @@ def investigate_commitment_exceptions(raas, ledger_map, accounts):
     return {"summary": summary, "detail": sorted(detail, key=lambda x: (x["ledger"], x["account"]))}
 
 
-def reconcile(raas, snap, raas_total=None, snap_meta=None, commitment_map=None):
+def period_sequence_evidence(snap):
+    """Whether snapshot period_sequence_number is a function of source_period (and order-preserving).
+
+    Evidence only. RaaS supplies no sequence numbers and none are fabricated; even a perfect mapping is a reference-data
+    assumption that must be sourced and verified before use.
+    """
+    p2s, s2p = defaultdict(set), defaultdict(set)
+    for r in snap:
+        p2s[r["source_period"]].add(r["period_seq"])
+        s2p[r["period_seq"]].add(r["source_period"])
+    order = sorted(p2s, key=lambda p: int(p))
+    seqs = [int(next(iter(p2s[p]))) for p in order if len(p2s[p]) == 1]
+    return {"distinct_periods": len(p2s), "distinct_sequences": len(s2p),
+            "period_to_sequence_is_function": all(len(v) == 1 for v in p2s.values()),
+            "sequence_to_period_is_function": all(len(v) == 1 for v in s2p.values()),
+            "order_by_period_agrees_with_sequence": seqs == sorted(seqs) and len(seqs) == len(order),
+            "interpretation": "Supports deriving ORDER from PERIOD for running balances; sequence VALUES are not in RaaS and are not fabricated."}
+
+
+def _one(d, f):
+    s = d.get(f, set())
+    return (True, next(iter(s))) if len(s) == 1 else (False, None)
+
+
+def _classify(rv, sv):
+    rb, sb = rv in (None, ""), sv in (None, "")
+    if rb and sb:
+        return "both_blank"
+    if rb:
+        return "snapshot_only"
+    if sb:
+        return "raas_only"
+    if rv == sv:
+        return "exact"
+    return "trim_only" if rv.strip() == sv.strip() else "different"
+
+
+COMPARISONS = (("ACCOUNT", "external"), ("CHARTNAME", "chart"), ("ACCOUNTDESCRIPTION", "account_name"),
+               ("ACCOUNTDESCRIPTION", "account_name2"), ("JOB", "job_candidate"), ("JOB", "job_number"),
+               ("JOBDESCRIPTION", "job_description"), ("JOBCLASSIFICATION", "classification_code"),
+               ("JOBCLASSIFICATIONDESCRIPTION", "classification_description"))
+
+
+def metadata_report(raas, ledger_map, accounts):
+    """Compare the expanded account/job/classification fields with the snapshot's retained account metadata.
+
+    Account-level (one RaaS value per account, repeated per period). Comparison is exact on strings; trim-only
+    differences are counted separately, never silently accepted. Job/classification comparisons are against the job context
+    copied into the snapshot at publication (reference data of that time), not against live reference tables.
+    """
+    vals, present = defaultdict(lambda: defaultdict(set)), set()
+    for r in raas:
+        k = (ledger_map.get(r["ledger"], r["ledger"]), r["account"])
+        for f, v in (r.get("meta") or {}).items():
+            present.add(f)
+            vals[k][f].add(v)
+    rep = {"fields_present": sorted(present), "accounts_in_raas": len(vals), "accounts_in_snapshot": len(accounts)}
+    cons = {}
+    for f in sorted(present):
+        inc = blank = 0
+        distinct = set()
+        for d in vals.values():
+            s = d.get(f, set())
+            inc += len(s) > 1
+            blank += (not s) or all(v in (None, "") for v in s)
+            distinct |= {v for v in s if v not in (None, "")}
+        cons[f] = {"accounts_inconsistent_across_periods": inc, "accounts_blank": blank, "distinct_non_blank_values": len(distinct)}
+    rep["consistency_and_completeness"] = cons
+    comps = {}
+    for rf, sk in COMPARISONS:
+        if rf not in present:
+            continue
+        c, sample = Counter(), []
+        for k, d in vals.items():
+            a = accounts.get(k)
+            if a is None:
+                c["no_snapshot_account"] += 1
+                continue
+            ok, v = _one(d, rf)
+            if not ok:
+                c["raas_inconsistent_or_absent"] += 1
+                continue
+            cls = _classify(v, a.get(sk))
+            c[cls] += 1
+            if cls not in ("exact", "both_blank") and len(sample) < SAMPLE:
+                sample.append({"account": list(k), "raas": v, "snapshot": a.get(sk), "class": cls})
+        comps["%s_vs_%s" % (rf, sk)] = {"counts": dict(c), "sample_local_only": sample}
+    rep["comparisons"] = comps
+    if "LEDGERACCOUNTSTATUS" in present:
+        xt = Counter()
+        for k, d in vals.items():
+            ok, v = _one(d, "LEDGERACCOUNTSTATUS")
+            if ok and k in accounts:
+                xt[(v, accounts[k]["status"])] += 1
+        r2s, s2r = defaultdict(set), defaultdict(set)
+        for (rv, sv) in xt:
+            r2s[rv].add(sv)
+            s2r[sv].add(rv)
+        rep["status_crosstab"] = {"raas_value|snapshot_status": {"%s|%s" % kv: n for kv, n in sorted(xt.items(), key=str)},
+                                  "one_to_one": all(len(x) == 1 for x in r2s.values()) and all(len(x) == 1 for x in s2r.values())}
+    snap_matrix, split_matrix, parse_eq = {}, {}, Counter()
+    for f in COMPONENT_FIELDS:
+        if f not in present:
+            continue
+        hs, hp, ns, npp = Counter(), Counter(), 0, 0
+        for k, d in vals.items():
+            ok, v = _one(d, f)
+            if not ok or v is None:
+                continue
+            a = accounts.get(k)
+            if a and a["components"]:
+                ns += 1
+                for i, comp in enumerate(a["components"], 1):
+                    hs[i] += (v == comp)
+            okA, acct = _one(d, "ACCOUNT")
+            if okA and acct:
+                npp += 1
+                for i, comp in enumerate(acct.split("-"), 1):
+                    hp[i] += (v == comp)
+        snap_matrix[f] = {"accounts": ns, "exact_by_snapshot_component_index": dict(hs)}
+        split_matrix[f] = {"accounts": npp, "exact_by_account_split_index": dict(hp)}
+    rep["component_fields_vs_snapshot_raw_components"] = snap_matrix
+    rep["component_fields_vs_account_split"] = split_matrix
+    for k, d in vals.items():
+        a = accounts.get(k)
+        okA, acct = _one(d, "ACCOUNT")
+        if okA and acct and a and a["components"]:
+            parse_eq["accounts"] += 1
+            parse_eq["account_split_equals_snapshot_raw_components"] += (acct.split("-") == a["components"])
+    rep["external_account_parse"] = dict(parse_eq)
+    return rep
+
+
+def assess_expanded(meta, identity):
+    """What this run's evidence supports about removing separate enumeration, external-account parsing and classification lookups.
+
+    SUPPORTED_BY_THIS_RUN means exact agreement on every account compared in one TEST run; it is a technical observation,
+    not approval, and says nothing about other environments, later changes or Finance interpretation.
+    """
+    comps = meta["comparisons"]
+
+    def all_exact(*names, strict=True):
+        got = [comps.get(n) for n in names]
+        if any(g is None for g in got):
+            return False, ["comparison not available: %s" % [n for n, g in zip(names, got) if g is None]]
+        basis = ["%s: %s" % (n, g["counts"]) for n, g in zip(names, got)]
+        ok = all(set(g["counts"]) <= {"exact", "both_blank"} for g in got)
+        return ok, basis
+
+    st = meta.get("status_crosstab")
+    enum_ok = bool(st and st["one_to_one"] and identity["accounts_only_in_raas"] == 0 and identity["accounts_only_in_snapshot"] == 0
+                   and meta["consistency_and_completeness"].get("LEDGERACCOUNTSTATUS", {}).get("accounts_blank", 1) == 0)
+    ext_ok, ext_basis = all_exact("ACCOUNT_vs_external")
+    pe = meta.get("external_account_parse", {})
+    ext_ok = ext_ok and pe.get("accounts") and pe.get("accounts") == pe.get("account_split_equals_snapshot_raw_components")
+    cls_ok, cls_basis = all_exact("JOB_vs_job_number", "JOBDESCRIPTION_vs_job_description",
+                                  "JOBCLASSIFICATION_vs_classification_code",
+                                  "JOBCLASSIFICATIONDESCRIPTION_vs_classification_description")
+    tag = lambda b: "SUPPORTED_BY_THIS_RUN" if b else "NOT_ESTABLISHED"  # noqa: E731
+    return {
+        "separate_account_enumeration": {"evidence": tag(enum_ok), "basis": [
+            "accounts only in RaaS %s / only in snapshot %s" % (identity["accounts_only_in_raas"], identity["accounts_only_in_snapshot"]),
+            "status crosstab: %s" % (st or "LEDGERACCOUNTSTATUS absent")]},
+        "external_account_parsing": {"evidence": tag(ext_ok), "basis": ext_basis + ["parse equivalence: %s" % pe]},
+        "separate_classification_lookup": {"evidence": tag(cls_ok), "basis": cls_basis +
+                                           ["compared with the job context copied at publication, not live reference tables"]},
+        "still_unavailable_not_fabricated": ["debit (separate)", "credit (separate)", "debit2 (separate)", "credit2 (separate)",
+                                              "period_sequence_number", "account-level BalanceAmount1/BalanceUnits1/TotalBalance",
+                                              "CommitmentTotal (26 unresolved exceptions)",
+                                              "A/I enumeration receipts and per-account balance receipts"],
+        "caveat": "Technical observation from one TEST run; not Finance sign-off, not production approval."}
+
+
+def reconcile(raas, snap, raas_total=None, snap_meta=None, commitment_map=None, accounts=None, expected_amount="balance"):
     rep = {"counts": {}, "identity": {}, "amount": {}, "units": {}, "differences": {}, "verdict": {}}
     rep["counts"].update({"raas_records": len(raas), "raas_declared_total": raas_total,
                           "raas_total_matches_records": None if raas_total is None else raas_total == len(raas),
@@ -592,13 +809,17 @@ def reconcile(raas, snap, raas_total=None, snap_meta=None, commitment_map=None):
     hyp = amount_hypotheses(pairs) if pairs else {}
     ranked = sorted(hyp, key=lambda k: (Decimal(hyp[k]["match_rate"] or 0), -HYPOTHESES.index(k)), reverse=True) if hyp else []
     top = ranked[0] if ranked else None
-    rep["amount"].update({"pairs_evaluated": len(pairs), "hypotheses": hyp, "highest_ranked_hypothesis": top,
+    if expected_amount not in ("balance", "debit_minus_credit"):
+        raise ValueError("expected_amount must be 'balance' or 'debit_minus_credit'")
+    rep["amount"].update({"expected_quantity": expected_amount, "pairs_evaluated": len(pairs), "hypotheses": hyp, "highest_ranked_hypothesis": top,
                           "ranking_caveat": "Ranking by match rate is not verification. See equivalence status."})
-    diffs = [(rk_key(rr, ledger_map), rr["amount"], sr["balance"]) for rr, sr in pairs if rr["amount"] != sr["balance"]]
+    # the "expected quantity" is a stated mapping under test (established by the first live run), not an assumption of this tool
+    exp = (lambda sr: sr["balance"]) if expected_amount == "balance" else (lambda sr: sr["debit"] - sr["credit"])  # noqa: E731
+    diffs = [(rk_key(rr, ledger_map), rr["amount"], exp(sr)) for rr, sr in pairs if rr["amount"] != exp(sr)]
     rep["differences"].update({
-        "amount_vs_balance_mismatches": len(diffs),
-        "amount_vs_balance_net_difference": str(sum((d[1] - d[2] for d in diffs), Decimal(0))),
-        "amount_vs_balance_sample": [{"key": list(d[0]), "raas": str(d[1]), "snapshot": str(d[2]), "diff": str(d[1] - d[2])}
+        "amount_vs_expected_mismatches": len(diffs),
+        "amount_vs_expected_net_difference": str(sum((d[1] - d[2] for d in diffs), Decimal(0))),
+        "amount_vs_expected_sample": [{"key": list(d[0]), "raas": str(d[1]), "snapshot": str(d[2]), "diff": str(d[1] - d[2])}
                                      for d in diffs[:SAMPLE]],
         "amount_mismatch_by_period": dict(sorted(Counter(d[0][2] for d in diffs).items())),
         "amount_mismatch_by_ledger": dict(sorted(Counter(d[0][0] for d in diffs).items())),
@@ -612,6 +833,22 @@ def reconcile(raas, snap, raas_total=None, snap_meta=None, commitment_map=None):
                 u[name][0] += (rr["units"] == sr[name])
     rep["units"] = {k: {"exact": v[0], "evaluated": v[1]} for k, v in u.items()}
     rep["commitments"] = commitment_report(raas, snap, ledger_map, pairs, commitment_map)
+    rep["period_sequence_evidence"] = period_sequence_evidence(snap)
+    if any(rr.get("amount2") is not None for rr, _ in pairs[:1000]):
+        h2 = amount_hypotheses(pairs, "amount2", "balance2", "debit2", "credit2", "balance")
+        top2 = sorted(h2, key=lambda k: (Decimal(h2[k]["match_rate"] or 0), -HYPOTHESES.index(k)), reverse=True)[0] if h2 else None
+        rep["amount2"] = {
+            "hypotheses": h2, "highest_ranked_hypothesis": top2,
+            "labels": {"balance": "AMOUNT2 vs balance2", "balance2": "AMOUNT2 vs balance (first set)",
+                       "debit_minus_credit": "AMOUNT2 vs debit2 - credit2",
+                       "cumulative_sum_of_amount": "running sum of AMOUNT2 vs balance2",
+                       "movement_vs_prev_balance": "AMOUNT2 vs balance2 minus previous balance2"},
+            "ranking_caveat": "Ranking by match rate is not verification.",
+            "units2_field_exact": sum(1 for rr, sr in pairs if rr.get("units2") is not None and rr["units2"] == sr["units2"]),
+            "units2_field_evaluated": sum(1 for rr, _ in pairs if rr.get("units2") is not None)}
+    if accounts is not None and any(rr.get("meta") for rr in raas[:1000]):
+        rep["metadata"] = metadata_report(raas, ledger_map, accounts)
+        rep["expanded_contract_assessment"] = assess_expanded(rep["metadata"], rep["identity"])
     rep["verdict"] = verdict(rep, snap_meta)
     return rep
 
@@ -624,7 +861,7 @@ def equivalence(rep):
     """EXACT_ON_EVALUATED_ROWS only when identities are clean AND the top hypothesis matched every row it could be
     evaluated on. Even then it is a technical observation: not Finance verification, and says nothing about sign or meaning."""
     i, a = rep["identity"], rep["amount"]
-    top = a.get("highest_ranked_hypothesis")
+    top = a.get("expected_quantity") or a.get("highest_ranked_hypothesis")
     clean = not (i["missing_from_raas"] or i["unexpected_in_raas"] or i["raas_duplicate_keys"] or i["unmapped_raas_ledgers"])
     h = a["hypotheses"].get(top) if top else None
     exact = bool(h and h["evaluated"] and h["exact"] == h["evaluated"])
@@ -645,10 +882,11 @@ def verdict(rep, snap_meta):
         interface.append("%d duplicate (ledger, account, period) keys in RaaS" % ident["raas_duplicate_keys"])
     if ident["snapshot_duplicate_keys"]:
         interface.append("%d duplicate keys in snapshot (should be impossible: primary key)" % ident["snapshot_duplicate_keys"])
-    mm, top = diff["amount_vs_balance_mismatches"], amt.get("highest_ranked_hypothesis")
-    if mm and top and top != "balance":
-        interface.append("AMOUNT ranks higher against '%s' than snapshot 'balance' (%s vs %s exact)" % (
-            top, amt["hypotheses"][top]["exact"], amt["hypotheses"]["balance"]["exact"]))
+    mm, top = diff["amount_vs_expected_mismatches"], amt.get("highest_ranked_hypothesis")
+    expected = amt.get("expected_quantity", "balance")
+    if mm and top and top != expected and amt["hypotheses"][top]["exact"] > amt["hypotheses"][expected]["exact"]:
+        interface.append("AMOUNT ranks higher against '%s' than the expected '%s' (%s vs %s exact)" % (
+            top, expected, amt["hypotheses"][top]["exact"], amt["hypotheses"][expected]["exact"]))
     if mm / n > 0.5:
         interface.append("%.1f%% of matched rows differ: systematic, not drift" % (100.0 * mm / n))
     if mm and diff["mismatch_pattern"]["sign_flipped"] / mm > 0.5:
@@ -701,8 +939,8 @@ def render_markdown(rep, timing, payload=None, extraction=None):
         L.append("- %s: %s/%s exact (rate %s); residual rows %s, net %s, max abs %s" % (
             k, h["exact"], h["evaluated"], h["match_rate"], h["residual_rows"], h["residual_net"], h["residual_max_abs"]))
     L += ["- Highest ranked: %s. %s" % (a["highest_ranked_hypothesis"], a["ranking_caveat"]), ""]
-    L += ["## Direct AMOUNT vs balance", "", "- Mismatches %s; net difference %s; pattern %s; UNITS: %s" % (
-        d["amount_vs_balance_mismatches"], d["amount_vs_balance_net_difference"], d["mismatch_pattern"], rep["units"]), ""]
+    L += ["## AMOUNT vs expected quantity (%s)" % a["expected_quantity"], "", "- Mismatches %s; net difference %s; pattern %s; UNITS: %s" % (
+        d["amount_vs_expected_mismatches"], d["amount_vs_expected_net_difference"], d["mismatch_pattern"], rep["units"]), ""]
     L += ["## Commitments", "", "- " + cm["note"], "- Snapshot commitment keys: %s" % cm["snapshot_commitment_keys"],
           "- Mapping status: %s" % cm["mapping_status"]]
     for f, x in cm["consistency_by_field"].items():
@@ -711,6 +949,36 @@ def render_markdown(rep, timing, payload=None, extraction=None):
     for f, x in cm["category_comparison"].items():
         L.append("- compare %s: %s" % (f, {k: x[k] for k in x if k != "sample"}))
     L += ["- Sum of six vs snapshot total: %s" % cm["sum_of_six_vs_snapshot_total"], "- " + cm["raas_total_commitment_counterpart"], ""]
+    if "amount2" in rep:
+        a2 = rep["amount2"]
+        L += ["## AMOUNT2 / UNITS2 (second amount set; exact Decimal equality)", ""]
+        for k, h in a2["hypotheses"].items():
+            L.append("- %s: %s/%s exact (rate %s); residual rows %s, net %s, max abs %s" % (
+                a2["labels"][k], h["exact"], h["evaluated"], h["match_rate"], h["residual_rows"], h["residual_net"],
+                h["residual_max_abs"]))
+        L += ["- Highest ranked: %s. %s" % (a2["labels"].get(a2["highest_ranked_hypothesis"]), a2["ranking_caveat"]),
+              "- UNITS2 = snapshot units2: %s/%s" % (a2["units2_field_exact"], a2["units2_field_evaluated"]), ""]
+    if "period_sequence_evidence" in rep:
+        L += ["## Period sequence evidence (not fabricated)", "", "- %s" % rep["period_sequence_evidence"], ""]
+    if "metadata" in rep:
+        m = rep["metadata"]
+        L += ["## Expanded account / job / classification fields (account level)", "",
+              "- Accounts: RaaS %s, snapshot %s" % (m["accounts_in_raas"], m["accounts_in_snapshot"])]
+        for f, x in m["consistency_and_completeness"].items():
+            L.append("- %s: inconsistent across periods %s, blank accounts %s, distinct values %s" % (
+                f, x["accounts_inconsistent_across_periods"], x["accounts_blank"], x["distinct_non_blank_values"]))
+        for name, x in m["comparisons"].items():
+            L.append("- compare %s: %s" % (name, x["counts"]))
+        if "status_crosstab" in m:
+            L.append("- status crosstab: %s" % m["status_crosstab"])
+        L += ["- External account parse: %s" % m["external_account_parse"],
+              "- Component fields vs snapshot raw components: %s" % m["component_fields_vs_snapshot_raw_components"],
+              "- Component fields vs ACCOUNT split: %s" % m["component_fields_vs_account_split"], ""]
+        asm = rep["expanded_contract_assessment"]
+        L += ["## Does the expanded contract remove other steps? (technical observation, one run)", ""]
+        for k in ("separate_account_enumeration", "external_account_parsing", "separate_classification_lookup"):
+            L += ["- **%s: %s**" % (k, asm[k]["evidence"])] + ["    - " + b for b in asm[k]["basis"]]
+        L += ["- Still unavailable (not fabricated): %s" % asm["still_unavailable_not_fabricated"], "- " + asm["caveat"], ""]
     if "commitment_exceptions" in rep:
         ce = rep["commitment_exceptions"]["summary"]
         L += ["## Commitment total exceptions (detail only in the local JSON)", ""] + \
@@ -746,6 +1014,9 @@ def main(argv=None):
     p.add_argument("--accounts-csv", help="offline account metadata CSV (see ACCOUNT_SQL) for --investigate-commitments")
     p.add_argument("--save-raas", action="store_true",
                    help="keep the decoded RaaS response as gzip in --out (local financial payload; ignored folder only)")
+    p.add_argument("--expected-amount", choices=("debit_minus_credit", "balance"), default="debit_minus_credit",
+                   help="quantity AMOUNT is expected to equal (default: debit_minus_credit, established by the first live "
+                        "TEST run); 'balance' restores the original comparison")
     p.add_argument("--env", default="TEST", help="source_environment in the snapshot (default TEST)")
     p.add_argument("--psql")
     p.add_argument("--timeout", type=int, default=180)
@@ -770,7 +1041,7 @@ def main(argv=None):
             timing["raas_extraction"] = ms
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         if a.save_raas and not a.raas_file:
-            with gzip.open(os.path.join(a.out, "raas-%s.json.gz" % stamp), "wt", encoding="utf-8") as f:
+            with gzip.open(os.path.join(a.out, "raas-%s.json.gz" % stamp), "xt", encoding="utf-8") as f:
                 f.write(raas_text)
         t0 = time.perf_counter()
         ex = parse_raas(raas_text)  # RaasError (e.g. CPM0014) is reported by the handler below
@@ -787,17 +1058,20 @@ def main(argv=None):
             return 2
         meta = {"run_id": snap[0]["run_id"], "generation": snap[0]["generation"],
                 "extraction_started_at": snap[0]["extracted_at"], "published_at": snap[0]["published_at"]}
-        t0 = time.perf_counter()
-        rep = reconcile(ex["rows"], snap, ex["total"], meta, cmap)
-        timing["reconciliation"] = (time.perf_counter() - t0) * 1000.0
-        if a.investigate_commitments:
+        accounts = None
+        if a.investigate_commitments or any(r["meta"] for r in ex["rows"][:1000]):   # expanded contract or explicit request
             if a.accounts_csv:
                 with open(a.accounts_csv, encoding="utf-8-sig", newline="") as f:
                     acct_text = f.read()
             else:
-                acct_text = fetch_accounts(find_psql(a.psql), a.env)
+                acct_text, ms = fetch_accounts(find_psql(a.psql), a.env), None
+            accounts = parse_accounts(acct_text)
+        t0 = time.perf_counter()
+        rep = reconcile(ex["rows"], snap, ex["total"], meta, cmap, accounts, a.expected_amount)
+        timing["reconciliation"] = (time.perf_counter() - t0) * 1000.0
+        if a.investigate_commitments:
             lm = map_ledgers(ex["rows"], snap)[0]
-            rep["commitment_exceptions"] = investigate_commitment_exceptions(ex["rows"], lm, parse_accounts(acct_text))
+            rep["commitment_exceptions"] = investigate_commitment_exceptions(ex["rows"], lm, accounts)
     except RaasError as e:
         print("RaaS did not return a usable DataSet: %s" % e, file=sys.stderr)
         return 2
@@ -806,13 +1080,15 @@ def main(argv=None):
         return 2
     rep["timing_ms"], rep["payload"] = timing, payload
     rep["response_contract"] = {k: ex[k] for k in ("contract_issues", "messages", "codes", "field_coverage")}
-    with open(os.path.join(a.out, "recon-%s.json" % stamp), "w", encoding="utf-8") as f:
+    # Evidence files are never overwritten: exclusive creation ('x'); earlier reports and payloads stay untouched.
+    with open(os.path.join(a.out, "recon-%s.json" % stamp), "x", encoding="utf-8") as f:
         json.dump(rep, f, indent=2, default=str)
     md = render_markdown(rep, timing, payload, ex)
-    with open(os.path.join(a.out, "recon-%s.md" % stamp), "w", encoding="utf-8") as f:
+    with open(os.path.join(a.out, "recon-%s.md" % stamp), "x", encoding="utf-8") as f:
         f.write(md)
     print(md)
-    return 0 if (rep["verdict"]["classification"] == "NO_DIFFERENCE" and not ex["contract_issues"]) else 1
+    contract_ok = not ex["contract_issues"] and not ex["field_coverage"]["missing_or_partial"]
+    return 0 if (rep["verdict"]["classification"] == "NO_DIFFERENCE" and contract_ok) else 1
 
 
 if __name__ == "__main__":

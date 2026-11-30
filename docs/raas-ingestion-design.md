@@ -1,6 +1,6 @@
 # RaaS ingestion: gap analysis, proposed mapping and memory options
 
-Status 30 Nov 2026. **Proposal only.** Nothing here changes the working MuleSoft extraction, the database schema, published snapshots or Power
+Status 30 Nov 2026 (updated for the 31-field contract). **Proposal only.** Nothing here changes the working MuleSoft extraction, the database schema, published snapshots or Power
 BI. The live reconciliation is a technical comparison against the existing TEST snapshot (generation 3), not Finance sign-off or production
 approval. RaaS is a candidate source, not an approved replacement.
 
@@ -23,9 +23,12 @@ reproduces the sequence ordering used for the running balance; row-order determi
 
 ## 2. The 26 commitment-total exceptions
 
-**Status: not yet quantified.** The saved report holds only the aggregate (32,688 equal, 26 not equal). Account-level values were not retained, and
-the raw response was not saved, so no honest absolute/net difference, ledger split or pattern can be stated from the existing local results.
-Nothing is estimated here.
+**Operator-reported result (30 Nov 2026, TEST; recorded for Finance as FIN-09):** 26 exceptions, all active 27JLACT accounts; net difference
+-$3,558.27; sum of absolute differences $6,858.27; maximum individual difference $1,650.00. **Unresolved:** the cause is not established, the
+Finance materiality assessment and acceptance are outstanding, and technical development proceeds with the exceptions explicitly open. The
+repository holds these aggregates only (the investigation's per-account detail stays in the ignored local JSON; patterns and the retained-source
+evidence below are in that output, not in this document). The earlier saved report held only the 32,688-equal / 26-not-equal aggregate, so nothing
+beyond the operator's figures is stated here.
 
 The utility now answers this in one more RaaS GET plus a read-only account query (not the standard extraction):
 
@@ -72,6 +75,42 @@ Practical consequence: RaaS alone cannot populate the existing snapshot contract
 and `units2` must be confirmed. Two more candidate columns can be requested from the Data Model: external account number, status, chart and the
 debit/credit components. This is for the data-model owner to assess and not assumed available.
 
+## 3A. Expanded 31-field contract (verified TEST discovery, 30 Nov 2026)
+
+The service now exposes 31 fields: the original 12 plus ACCOUNT, ACCOUNTDESCRIPTION, CHARTNAME, LEDGERACCOUNTSTATUS, SECTION, JOB, ACCOUNTTYPE,
+NATURALACCOUNTCOMPONENT, JOBDESCRIPTION, DIRECTORATE, DIRECTORATEDESCRIPTION, PROGRAM, PROGRAMDESCRIPTION, SUBPROGRAM, SUBPROGRAMDESCRIPTION,
+JOBCLASSIFICATION, JOBCLASSIFICATIONDESCRIPTION, AMOUNT2 and UNITS2. A 100-record sample was parsed independently (consistent structure, unique
+identities, populated account metadata, no error messages); `TotalRecordCount` stays 206,639. **No full 31-field reconciliation has been run yet.**
+Everything in the table below is a hypothesis the utility now tests; none is established.
+
+| RaaS field(s) | Candidate target | What the utility tests (exact string equality unless stated) | Replaces |
+| --- | --- | --- | --- |
+| ACCOUNT | `account_number_external` | per account vs the snapshot value; trim-only differences counted separately | external-account lookup |
+| ACCOUNT split on `-` | `raw_components` | split equals the snapshot array for every account | external-account **parsing** in the pipeline |
+| SECTION, JOB, ACCOUNTTYPE, NATURALACCOUNTCOMPONENT, DIRECTORATE, PROGRAM, SUBPROGRAM | components of the account | exact-match matrix against each snapshot component index and each ACCOUNT split index; the position is measured, not assumed | positional parsing rules (JOB is observed as component 2) |
+| CHARTNAME | `chart_name` | exact per account | chart constant |
+| LEDGERACCOUNTSTATUS | `status` (A/I) | crosstab with the snapshot status; the value mapping is observed and reported, never assumed; one-to-one check | the separate A and I enumerations |
+| ACCOUNTDESCRIPTION | `AccountName` / `AccountName2` | exact vs each; population differences (RaaS-only, snapshot-only) separated | account name enumeration |
+| JOB, JOBDESCRIPTION, JOBCLASSIFICATION, JOBCLASSIFICATIONDESCRIPTION | snapshot `job_context` (job number, description, classification code and description) | exact per account, with RaaS-only / snapshot-only / both-blank counts | job and classification lookups for the **snapshot context** |
+| AMOUNT2, UNITS2 | second amount set | five hypotheses with residuals against `balance2` / `debit2 - credit2` / running sum; UNITS2 vs `units2` | none (separate debit2/credit2 still absent) |
+| DIRECTORATE*, PROGRAM*, SUBPROGRAM* (and their descriptions) | none in the current snapshot | completeness and consistency across periods only | new reporting hierarchy (not in the existing contract) |
+
+Also checked for every field: constant per account across periods; blank counts; distinct values; codes returned as JSON numbers (reported as a
+contract issue because leading zeros could be lost at source). Text is stored and compared exactly: nothing is stripped, padded or cast.
+
+**Does the expanded contract remove other steps?** The utility's `expanded_contract_assessment` answers per step with SUPPORTED_BY_THIS_RUN
+(exact agreement on every compared account in one TEST run) or NOT_ESTABLISHED, with the counts as the basis. Limits that apply whatever the result:
+- The job/classification comparison is against the job context copied into generation 3 at publication, i.e. reference data loaded earlier from an
+  environment not recorded (open item 5 in the development state). Agreement shows consistency with that copy, not with live reference tables;
+  the reader role cannot read the reference tables, so they are not compared.
+- One run is not repeatability; later reference-data changes are not covered.
+- Replacing the separate steps in an implementation is a design decision for later; nothing in the working application changes.
+
+**Still unavailable, and not fabricated:** separate debit and credit (AMOUNT is their difference), debit2 and credit2 separately,
+`period_sequence_number`, account-level BalanceAmount1/BalanceUnits1/TotalBalance, the commitment total, and the A/I enumeration and per-account
+balance receipts. For `period_sequence_number` the utility reports evidence only: whether the snapshot's sequence is a function of PERIOD and
+whether ordering by PERIOD agrees with it. Even a perfect mapping would be reference data to source and verify, so no value is generated.
+
 ## 4. Proposed source-to-target mapping (future RaaS path)
 
 Principle: preserve source values; add a parallel RaaS staging grain; do not alter existing tables. A new migration (for example V004, not written)
@@ -89,7 +128,9 @@ would add `stage.raas_period_balance`; a promotion function would populate exist
 | units1 | UNITS | exact `numeric` |
 | commitment_contract, commitment_po_received, commitment_expense, commitment_po, commitment_requisition, commitment_revenue | CONTRACTCOMMITMENTAMOUNT1, RECEIVEDPURCHASEORDERCOMMITMEN, EXPENSECOMMITMENTAMOUNT1, PURCHASEORDERCOMMITMENTAMOUNT1, PURCHASEREQUISITIONCOMMITMENTA, REVENUECOMMITMENTAMOUNT1 | exact `numeric`; exact API names retained in a mapping table; account-level, repeated per period, never summed across periods |
 | balance (derived) | running sum of amount per (ledger, account) ordered by source_period | computed in SQL, not Mule; stored beside the source amount; validated against the existing snapshot while both exist |
-| debit, credit, balance2, debit2, credit2, units2, period_sequence_number, account_number_external, status, chart_name | none | not populated; promotion to the existing snapshot contract is blocked until a source is chosen |
+| account_external, chart_name, account_status, account_description, section, job, account_type, natural_account_component, directorate(+description), program(+description), subprogram(+description), job_description, job_classification(+description) | ACCOUNT, CHARTNAME, LEDGERACCOUNTSTATUS, ACCOUNTDESCRIPTION, SECTION, JOB, ACCOUNTTYPE, NATURALACCOUNTCOMPONENT, DIRECTORATE..., PROGRAM..., SUBPROGRAM..., JOBDESCRIPTION, JOBCLASSIFICATION... (31-field contract) | `text`, exact as supplied; no trimming, padding or numeric cast (codes keep leading zeros); account-level, so stored once per account in a separate account staging table rather than 206,639 times; populated only after the 31-field reconciliation passes |
+| amount2, units2 | AMOUNT2, UNITS2 | exact `numeric`; balance2 derived as a running sum only if the reconciliation supports it |
+| debit, credit, debit2, credit2, period_sequence_number | none | not populated; promotion to the existing snapshot contract is blocked until a source is chosen (no values are fabricated) |
 
 Validation before promotion (replaces the per-account receipts): row count equals `TotalRecordCount`; no duplicate (ledger, account, period);
 both ledgers present; envelope `Messages` empty; contract fields present on every row; count and account count within the technical policy
@@ -98,7 +139,10 @@ meaning) stays with Finance; the observed identities above are technical.
 
 ## 5. Memory-conscious ingestion options (about 74 MB decoded)
 
-Local evidence: about 358 decoded bytes per row. The estate's technical debt register already records out-of-memory failures moving
+Local evidence: about 358 decoded bytes per row for the 12-field response. The 31-field response is larger (decoded size to be recorded by the
+first full run; account text repeats on every period row, which is the case for removing it from the row grain, see section 4). Indicative only:
+the Python utility at about 166 MB of synthetic 31-field JSON peaked at about 1.34 GB working set (roughly 8x the JSON) with string interning, which
+illustrates the object-model overhead that option C would meet in Mule; it is not a Mule measurement. The estate's technical debt register already records out-of-memory failures moving
 200 MB+ payloads from TechnologyOne ECM (ECM-REL-011) mitigated only by worker size, so assume a single in-memory parse of this payload is a risk to
 be measured, not a certainty. Local Finance evidence: the working extraction materialises `db:select` results to bound memory and
 connections (KC-18..KC-21), and raw response text keeps decimals exact (KC-12).
