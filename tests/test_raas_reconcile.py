@@ -89,7 +89,7 @@ class Reconcile(unittest.TestCase):
     def test_identical(self):
         raas, snap = base()
         rep = rr.reconcile(raas, snap, len(raas))
-        self.assertEqual(rep["verdict"]["classification"], "NO_DIFFERENCE")
+        self.assertEqual(rep["verdict"]["classification"], rr.NO_DIFFERENCE_IN_SCOPE)
         self.assertEqual(rep["amount"]["highest_ranked_hypothesis"], "balance")
         self.assertEqual(rep["verdict"]["equivalence"]["status"], "EXACT_ON_EVALUATED_ROWS")
         self.assertTrue(rep["verdict"]["classification_is_heuristic"])
@@ -422,7 +422,7 @@ class ExpectedAmount(unittest.TestCase):
         raas, snap = self.movement_dataset()
         rep = rr.reconcile(raas, snap, 3, None, None, None, "debit_minus_credit")
         self.assertEqual(rep["differences"]["amount_vs_expected_mismatches"], 0)
-        self.assertEqual(rep["verdict"]["classification"], "NO_DIFFERENCE")
+        self.assertEqual(rep["verdict"]["classification"], rr.NO_DIFFERENCE_IN_SCOPE)
         self.assertEqual(rep["verdict"]["equivalence"]["hypothesis"], "debit_minus_credit")
         self.assertEqual(rep["amount"]["hypotheses"]["cumulative_sum_of_amount"]["exact"], 3)
 
@@ -516,6 +516,48 @@ class Safety(unittest.TestCase):
         os.environ.pop("T1_SESSION_COOKIE", None)
         with self.assertRaises(rr.RaasError):
             rr.SessionCookieAuth.from_environment()
+
+
+class ScopeAndExitCodes(unittest.TestCase):
+    """Exit 0 and the NO_DIFFERENCE label must not hide exceptions outside identity/AMOUNT scope (corrected 30 Nov 2026)."""
+    CLEAN_EX = {"contract_issues": [], "field_coverage": {"missing_or_partial": []}}
+
+    def rep(self, cls=None, commitments=None, comparisons=None):
+        return {"verdict": {"classification": cls or rr.NO_DIFFERENCE_IN_SCOPE,
+                            "outstanding_exceptions": rr.outstanding_exceptions(
+                                {"commitments": {"sum_of_six_vs_snapshot_total": commitments or {}},
+                                 "metadata": {"comparisons": comparisons or {}}})}}
+
+    def test_label_states_its_scope_and_not_a_blanket_no_difference(self):
+        self.assertNotEqual(rr.NO_DIFFERENCE_IN_SCOPE, "NO_DIFFERENCE")
+        self.assertIn("IDENTITY_AND_AMOUNT", rr.NO_DIFFERENCE_IN_SCOPE)
+        raas, snap = base()
+        v = rr.reconcile(raas, snap, len(raas))["verdict"]
+        self.assertIn("NOT covered", v["classification_scope"])
+        self.assertEqual(v["outstanding_exceptions"], [])
+
+    def test_exit_0_only_when_nothing_is_outstanding(self):
+        self.assertEqual(rr.exit_code(self.rep(), self.CLEAN_EX), 0)
+
+    def test_commitment_exceptions_give_exit_3_not_0(self):
+        rep = self.rep(commitments={"equal": 32688, "not_equal": 26, "not_comparable": 0})
+        self.assertEqual(rep["verdict"]["outstanding_exceptions"][0]["area"], "commitment_total")
+        self.assertEqual(rr.exit_code(rep, self.CLEAN_EX), 3)
+
+    def test_description_differences_give_exit_3_and_name2_is_informational(self):
+        comps = {"JOBDESCRIPTION_vs_job_description": {"counts": {"exact": 32685, "different": 29}},
+                 "JOBCLASSIFICATIONDESCRIPTION_vs_classification_description": {"counts": {"exact": 9782, "different": 22932}},
+                 "ACCOUNTDESCRIPTION_vs_account_name2": {"counts": {"different": 32714}}}
+        rep = self.rep(comparisons=comps)
+        areas = {e["area"]: e["differences"] for e in rep["verdict"]["outstanding_exceptions"]}
+        self.assertEqual(areas, {"JOBDESCRIPTION_vs_job_description": 29,
+                                 "JOBCLASSIFICATIONDESCRIPTION_vs_classification_description": 22932})
+        self.assertEqual(rr.exit_code(rep, self.CLEAN_EX), 3)
+
+    def test_difference_inside_scope_or_bad_contract_is_exit_1_even_with_exceptions(self):
+        self.assertEqual(rr.exit_code(self.rep(cls="SOURCE_DRIFT_CANDIDATE"), self.CLEAN_EX), 1)
+        bad = {"contract_issues": ["x"], "field_coverage": {"missing_or_partial": []}}
+        self.assertEqual(rr.exit_code(self.rep(), bad), 1)
 
 
 if __name__ == "__main__":

@@ -72,8 +72,9 @@ try {
     $code = $LASTEXITCODE
     Write-Host ""
     switch ($code) {
-        0 { Write-Host 'Result 0: every comparison exact.' }
-        1 { Write-Host 'Result 1: differences found. Read the report; the classification is a heuristic.' }
+        0 { Write-Host 'Result 0: valid response; no difference in identity/AMOUNT scope and no outstanding exception in the compared fields. Not Finance acceptance.' }
+        1 { Write-Host 'Result 1: response contract problem or a difference inside the identity/AMOUNT scope. Read the report; the classification is a heuristic.' }
+        3 { Write-Host 'Result 3: identity/AMOUNT scope is clean, but exceptions outside it remain (commitment totals, descriptive fields). See Outstanding exceptions in the report. This is not a clean result.' }
         default { Write-Host ('Result {0}: reconciliation could not run (see message above).' -f $code) }
     }
     Write-Host "Report folder: $(Resolve-Path $OutDir -ErrorAction SilentlyContinue)"

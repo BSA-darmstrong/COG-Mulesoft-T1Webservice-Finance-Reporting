@@ -49,6 +49,14 @@ Power BI prototype, not production.
   benchmark paging (option A) vs streaming (B); supported TEST integration identity is a separate workstream.
 - Unverified assumptions: RaaS envelope shape; PERIOD and ledger-name mapping (measured by the tool); AMOUNT semantics (tested by the tool).
 
+### RaaS isolated ingestion checkpoint (30 Nov 2026): implemented and locally tested; full-volume memory qualification OUTSTANDING
+
+- **Finished 31-field reconciliation (03:39:35Z):** identities, AMOUNT/AMOUNT2, running sums, UNITS/UNITS2, account, chart, status, job and classification code all exact. **Exit 3, not clean:** 26 commitment totals (FIN-09), 29 job descriptions (FIN-10), 22,932 classification descriptions (FIN-11). Separate classification-lookup replacement not established; separate enumeration and external-account parsing supported by this run. Original evidence untouched (SHA-256 verified). Utility corrected: scope-named classification, exit 3.
+- **Implemented (isolated, disabled by default, NOT applied to chasm):** V004 schema `raas` + `db/grants_raas.sql` + `db/validation/raas_post_migration_assertions.sql`; `src/main/mule/raas.xml` (`/internal/sync/raas/stage`, `raas.enabled=false`); `tools/Invoke-RaasStage.ps1`, `tools/Measure-MuleProcess.ps1`; [execution procedure](docs/raas-test-execution-procedure.md) incl. partial migration/grant failure handling. No promotion path exists; standard extraction, snapshots, Power BI untouched.
+- **Results (local, synthetic):** 600-row staging with exact-decimal/leading-zero canaries through the real Mule 4.12.4 runtime passed; **60,000-row staging passed** (30 chunks, about 23-27 s). **206,639 rows failed with OutOfMemoryError in the 1024 MB heap.** The 1024/512/256 MB comparison is **invalid** (override ineffective; all ran at 1024 MB); harness fixed to edit the private `wrapper.conf`. Gzip is not decoded by the requester (identity requested). Details: [design 5A](docs/raas-ingestion-design.md), KC-32..KC-37.
+- **Tests run at this checkpoint (focused):** `tests.test_raas_reconcile` (54), `tests.test_raas_ingestion_postgres` (15, PostgreSQL 18 disposable), `local_runtime_raas` small-payload set (7 with the measurement skipped). No broad regression campaign.
+- **Blockers / next:** (1) full-volume memory qualification within 1024 MB (hypothesis: DataSet materialised by the streaming reader; try non-repeatable stream + row counting, or other chunking; use the fixed harness); (2) approval to apply V004 and run supervised live TEST (procedure section 4 must wait for 1); (3) Finance FIN-09/10/11; (4) supported integration identity; (5) description semantics before any promotion; (6) confirm the service honours identity encoding.
+
 ### Cursor-retention fix history (ledger flow)
 
 | Commit | Change | Live TEST outcome |

@@ -1,14 +1,21 @@
 # RaaS vs PostgreSQL snapshot reconciliation
 
-Status (30 Nov 2026): **live TEST reconciliation completed** (operator-run, one run, existing session cookie). Technical reconciliation against the
-published generation 3 snapshot only: not Finance sign-off, not production approval, and RaaS is a candidate source, not a replacement.
+Status (30 Nov 2026): **live TEST reconciliation completed** (operator-run, existing session cookie). The expanded 31-field run was generated
+2026-11-30 03:39:35Z; its evidence (`recon-20261130-113902.*` and `raas-20261130-113902.json.gz` in the ignored `tmp/raas-reconciliation/`) is retained
+unchanged. This is a technical reconciliation against the published generation 3 snapshot only: not Finance sign-off, not production approval, and RaaS is
+a candidate source, not a replacement.
 
-Live results: 206,639 records both sides; all identities matched, zero duplicate/missing/unexpected; PERIOD = source_period; AMOUNT = debit minus
+**Expanded 31-field run (03:39Z):** 206,639 period identities and 32,714 accounts match with no missing, unexpected or duplicate identity; AMOUNT and
+AMOUNT2 equal their debit-minus-credit movements and running sums reproduce both cumulative balances; UNITS and UNITS2 match; external account, chart,
+account description, status, job number and classification code match on all accounts; payload 3,171,408 bytes compressed, 208,178,250 decoded, 11,094 ms.
+**Outstanding (exit 3, not clean):** 26 commitment-total differences (FIN-09); 29 job-description and 22,932 classification-description differences
+(FIN-10, FIN-11). Separate classification-lookup replacement is not established.
+
+**First 12-field run (earlier):** 206,639 records both sides; all identities matched, zero duplicate/missing/unexpected; PERIOD = source_period; AMOUNT = debit minus
 credit on all rows; running sum of AMOUNT reproduces balance on all rows; UNITS = units1 on all rows; six commitment categories consistent across
-periods for all 32,714 accounts; their sum equals CommitmentTotal for 32,688 accounts (**26 exceptions, not yet investigated**); extraction 5,772 ms;
+periods for all 32,714 accounts; their sum equals CommitmentTotal for 32,688 accounts (26 exceptions, since recorded as FIN-09); extraction 5,772 ms;
 gzip 1,513,877 bytes, decoded 73,949,777 bytes; no response contract issues. Follow-ups: [ingestion design and gap analysis](raas-ingestion-design.md),
 commitment exceptions via `-InvestigateCommitments -SaveRaas`, sanitised lessons in KC-24..KC-29.
-cookie and no database login, so no live figures appear here. Run the command below and paste the generated report into this file.
 
 ## Candidate under test
 
@@ -30,14 +37,14 @@ powershell -ExecutionPolicy Bypass -File .\tools\Run-RaasReconciliation.ps1
 
 Parameters: -RaasUrl, -PgHost, -PgPort, -PgDatabase, -PgUser, -Environment (TEST), -OutDir (default tmp/raas-reconciliation), -CommitmentMap (JSON file
 {"RAAS_FIELD": "SnapshotKey"} for explicit commitment mappings). Reports (recon-<timestamp>.md/.json) contain financial samples; the tool refuses an
-output folder inside a git work tree unless git ignores it. Result 0 = exact, 1 = differences, 2 = could not run (incl. RaaS error envelopes).
+output folder inside a git work tree unless git ignores it. **Exit codes (corrected 30 Nov 2026; earlier wording "0 = exact" overstated it):** 0 = valid response, no difference in the identity/AMOUNT scope and no outstanding exception in the compared fields (still not Finance acceptance); 1 = response-contract problem or a difference inside the identity/AMOUNT scope; 2 = could not run (incl. RaaS error envelopes); 3 = the identity/AMOUNT scope is clean but exceptions outside it remain (commitment totals, descriptive fields).
 
 **Authentication is temporary and isolated.** Only SessionCookieAuth in the tool knows about the cookie; fetch_raas accepts any object with
 headers(). When a dedicated TEST integration identity exists, replace that one class. No other authentication is implemented.
 
 ## Final expanded-contract run (31 fields)
 
-Ready to run; **not yet run**. Same command as above; the endpoint URL is unchanged because the extra fields come from the Default Display
+**Completed 30 Nov 2026 03:39:35Z (operator, TEST, one run).** Results are in [the development state](../DEVELOPMENT-STATE.md) and the ingestion design; description differences are analysed in FIN-10 and FIN-11 of the [Finance acceptance requirements](finance-acceptance-requirements.md). The instructions below remain valid for a repeat run. Same command as above; the endpoint URL is unchanged because the extra fields come from the Default Display
 columns. Recommended switches: `-SaveRaas` (gzip copy of the response in the ignored output folder, so analysis can be repeated offline) and
 `-InvestigateCommitments` (aggregates plus local-only per-account detail for the 26 known exceptions). The default
 `-ExpectedAmount debit_minus_credit` encodes the mapping established by the first live run; pass `balance` to reproduce the original comparison.
@@ -98,7 +105,12 @@ The classification is a heuristic and is labelled so in the report:
 | --- | --- |
 | Duplicate keys, unmapped ledgers, AMOUNT fits another quantity better, over 50% of rows differ, mostly sign flips | `INTERFACE_DIFFERENCE_SUSPECTED` |
 | Few isolated amount differences, no pattern; whole accounts appearing or disappearing | `SOURCE_DRIFT_CANDIDATE` (new/closed accounts, late postings) |
-| Nothing differs | `NO_DIFFERENCE` |
+| Nothing differs **within the classification scope** | `NO_DIFFERENCE_IN_IDENTITY_AND_AMOUNT_SCOPE` (renamed from `NO_DIFFERENCE`, which read as a blanket result) |
+
+The classification covers ledger/account/period identity, duplicates, the response contract and AMOUNT against the stated expected quantity. It does
+**not** cover commitment totals, descriptive fields, AMOUNT2 or other attributes: those are listed in the report's *Outstanding exceptions* section
+(`verdict.outstanding_exceptions` in the JSON) and drive exit code 3. The 30 Nov 03:39Z run is therefore exit 3, not a clean result: 26 commitment-total
+differences (FIN-09), 29 job-description and 22,932 classification-description differences (FIN-10, FIN-11).
 
 The snapshot was extracted on 27 Nov over about 59 minutes; RaaS is a single point-in-time call, so some drift is plausible, particularly in
 the current period. A definitive split needs the RaaS call and a fresh pipeline snapshot close together, which is a separate, operator-approved

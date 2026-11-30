@@ -1,0 +1,201 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:doc="http://www.mulesoft.org/schema/mule/documentation"
+      xmlns:ee="http://www.mulesoft.org/schema/mule/ee/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:db="http://www.mulesoft.org/schema/mule/db"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+      http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+      http://www.mulesoft.org/schema/mule/ee/core http://www.mulesoft.org/schema/mule/ee/core/current/mule-ee.xsd
+      http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+      http://www.mulesoft.org/schema/mule/db http://www.mulesoft.org/schema/mule/db/current/mule-db.xsd">
+
+    <!-- ISOLATED RaaS TEST INGESTION. One manual, loopback-bound, disabled-by-default trigger.
+         It extracts the RaaS ledger response ONCE (no retry: a streamed body cannot be replayed), stages it in bounded chunks
+         into the raas schema (V004) and seals the run. It NEVER publishes: it has no code path into finance.* and the
+         existing ledger flows, snapshots, current pointer and Power BI views are untouched.
+         Authentication: the temporary x-t1-session header, held only in the Mule event (same adapter config as the standard path);
+         replace this one header mapping when a supported integration identity exists. -->
+
+    <error-handler name="raas-run-failure-handler">
+        <on-error-continue type="ANY" logException="false">
+            <set-variable variableName="safeErrorCode" value="#[error.errorType.namespace ++ ':' ++ error.errorType.identifier]"/>
+            <set-variable variableName="auditRecorded" value="#[true]"/>
+            <try>
+                <db:select config-ref="postgres" target="raasFailure" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
+                    <db:sql>SELECT raas.run_fail(CAST(:run AS uuid),:code) AS recorded</db:sql>
+                    <db:input-parameters>#[{run: vars.runId, code: vars.safeErrorCode}]</db:input-parameters>
+                </db:select>
+                <set-variable variableName="auditRecorded" value="#[vars.raasFailure[0].recorded default false]"/>
+                <error-handler>
+                    <on-error-continue type="ANY" logException="false">
+                        <set-variable variableName="auditRecorded" value="#[false]"/>
+                    </on-error-continue>
+                </error-handler>
+            </try>
+            <remove-variable variableName="t1Session"/>
+            <set-variable variableName="httpStatus" value="#[502]"/>
+            <ee:transform>
+                <ee:message>
+                    <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{runId: vars.runId, status: "FAILED", errorCode: vars.safeErrorCode, auditRecorded: vars.auditRecorded,
+ chunksStaged: (vars.chunksStaged default 0), promotion: "NOT_PROMOTED"}]]></ee:set-payload>
+                </ee:message>
+            </ee:transform>
+        </on-error-continue>
+    </error-handler>
+
+    <flow name="manual-stage-raas" maxConcurrency="1">
+        <http:listener config-ref="admin_listener" path="/internal/sync/raas/stage" allowedMethods="POST">
+            <http:response statusCode="#[vars.httpStatus default 200]"/>
+        </http:listener>
+        <choice>
+            <when expression="#[p('raas.enabled') != 'true']">
+                <set-variable variableName="httpStatus" value="#[503]"/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "DISABLED", errorCode: "RAAS:DISABLED"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <when expression="#[isBlank(attributes.headers.'x-t1-session' default '')]">
+                <set-variable variableName="httpStatus" value="#[400]"/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "FAILED", errorCode: "T1:SESSION_REQUIRED"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <!-- TEST only (also enforced by the database). Chunk size bounded here and in the database. -->
+            <when expression="#[p('raas.sourceEnvironment') != 'TEST' or isBlank(p('raas.service')) or (p('raas.chunkRows') as Number) &lt; 1 or (p('raas.chunkRows') as Number) &gt; 20000]">
+                <set-variable variableName="httpStatus" value="#[503]"/>
+                <ee:transform>
+                    <ee:message>
+                        <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{status: "FAILED", errorCode: "RAAS:CONFIGURATION"}]]></ee:set-payload>
+                    </ee:message>
+                </ee:transform>
+            </when>
+            <otherwise>
+                <set-variable variableName="t1Session" value="#[attributes.headers.'x-t1-session']"/>
+                <set-variable variableName="runId" value="#[uuid()]"/>
+                <set-variable variableName="chunksStaged" value="#[0]"/>
+                <set-variable variableName="startedMs" value="#[now() as Number {unit: 'milliseconds'}]"/>
+                <try>
+                    <db:select config-ref="postgres" target="raasRun" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
+                        <db:sql><![CDATA[SELECT raas.run_begin(CAST(:run AS uuid),:environment,:label,:contract,
+                            string_to_array(:ledgers,','),CAST(:maxChunk AS integer),CAST(:minAccounts AS integer),
+                            CAST(:ratio AS numeric),CAST(:config AS jsonb)) AS raas_sequence]]></db:sql>
+                        <db:input-parameters>#[{run: vars.runId, environment: p('raas.sourceEnvironment'), label: p('raas.service'),
+                            contract: p('raas.contract'), ledgers: p('raas.ledgers'), maxChunk: p('raas.maxChunkRows'),
+                            minAccounts: p('raas.minAccounts'), ratio: p('raas.minPreviousRatio'),
+                            config: write({chunkRows: (p('raas.chunkRows') as Number), pageSize: (p('raas.pageSize') as Number)}, 'application/json', {indent: false}) as String}]</db:input-parameters>
+                    </db:select>
+                    <flow-ref name="raas-stream-and-stage"/>
+                    <set-variable variableName="finishedMs" value="#[now() as Number {unit: 'milliseconds'}]"/>
+                    <db:select config-ref="postgres" target="raasValidation" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
+                        <db:sql><![CDATA[SELECT CAST(raas.run_complete(CAST(:run AS uuid),CAST(:declared AS bigint),:key,CAST(:messages AS jsonb),
+                            CAST(:wire AS bigint),CAST(:decoded AS bigint),:encoding,CAST(:extractMs AS bigint),CAST(:metrics AS jsonb)) AS text) AS validation]]></db:sql>
+                        <db:input-parameters>#[{run: vars.runId, declared: vars.declaredTotal, key: vars.sourceKey,
+                            messages: vars.sourceMessages, wire: vars.wireBytes, decoded: null, encoding: vars.contentEncoding,
+                            extractMs: vars.requestReturnedMs,
+                            metrics: write({muleElapsedMs: ((vars.finishedMs as Number) - (vars.startedMs as Number)),
+                                            chunks: vars.chunksStaged, chunkRows: (p('raas.chunkRows') as Number),
+                                            note: 'decoded size and heap are measured outside the flow (tools/Measure-MuleProcess.ps1)'},
+                                           'application/json', {indent: false}) as String}]</db:input-parameters>
+                    </db:select>
+                    <remove-variable variableName="t1Session"/>
+                    <ee:transform>
+                        <ee:message>
+                            <ee:set-payload><![CDATA[%dw 2.0
+output application/json indent=false
+---
+{runId: vars.runId, status: "STAGED", promotion: "NOT_PROMOTED", chunks: vars.chunksStaged,
+ muleElapsedMs: ((vars.finishedMs as Number) - (vars.startedMs as Number)),
+ validation: read(vars.raasValidation[0].validation, "application/json")}]]></ee:set-payload>
+                        </ee:message>
+                    </ee:transform>
+                    <error-handler ref="raas-run-failure-handler"/>
+                </try>
+            </otherwise>
+        </choice>
+    </flow>
+
+    <!-- FINDING (measured on Mule EE 4.12.x with HTTP connector 1.12.0): the requester does NOT decompress a gzip response; the
+         payload arrives as raw gzip bytes and the JSON reader fails at the 0x1F magic byte. No compression module is a dependency of
+         this application, so the request asks for identity encoding (about 208 MB on the wire instead of about 3 MB). Confirm the
+         service honours it on TEST; if it forces gzip, add the Mule Compression module (a new dependency needing separate approval).
+         ONE GET, streamed. The response is a repeatable FILE-STORE stream with a small in-memory buffer: bytes beyond the buffer
+         spill to local temporary disk, so heap use stays bounded while the document can be read twice (the declared total and
+         Key come AFTER the large DataSet in the envelope, so they need a second sequential pass). Both DataWeave reads use the
+         streaming reader. Numbers stay DataWeave Number (arbitrary precision): they are never converted to double. -->
+    <sub-flow name="raas-stream-and-stage">
+        <set-variable variableName="requestStartMs" value="#[now() as Number {unit: 'milliseconds'}]"/>
+        <http:request config-ref="t1_session_http"
+                      method="GET"
+                      path="#[p('t1.basePath') ++ '/Api/RaaS/v1/' ++ p('raas.service')]"
+                      responseTimeout="${raas.timeoutMs}"
+                      outputMimeType="application/json; streaming=true">
+            <ee:repeatable-file-store-stream inMemorySize="${raas.inMemoryKb}" bufferUnit="KB"/>
+            <http:headers>#[{'Accept': 'application/json', 'Accept-Encoding': 'identity', 'Cookie': vars.t1Session}]</http:headers>
+            <http:query-params>#[{pageSize: p('raas.pageSize'), page: '1'}]</http:query-params>
+            <http:response-validator>
+                <http:success-status-code-validator values="200..299,400,401,403,429"/>
+            </http:response-validator>
+        </http:request>
+        <set-variable variableName="requestReturnedMs" value="#[(now() as Number {unit: 'milliseconds'}) - (vars.requestStartMs as Number)]"/>
+        <set-variable variableName="wireBytes" value="#[attributes.headers.'content-length' default null]"/>
+        <set-variable variableName="contentEncoding" value="#[attributes.headers.'content-encoding' default 'identity']"/>
+        <choice>
+            <when expression="#[attributes.statusCode == 401 or attributes.statusCode == 403]">
+                <raise-error type="T1:AUTH_FAILURE" description="Temporary session authentication/authorisation rejected"/>
+            </when>
+            <when expression="#[attributes.statusCode == 429]">
+                <raise-error type="T1:RATE_LIMIT" description="Source rate limit returned"/>
+            </when>
+            <when expression="#[attributes.statusCode != 200]">
+                <raise-error type="RAAS:HTTP_STATUS" description="Source did not return 200"/>
+            </when>
+        </choice>
+        <!-- Pass 1: envelope fields only, read in DOCUMENT ORDER (DataSet, TotalRecordCount, Key, Messages) because the streaming reader
+             only moves forward. The DataSet array itself is skipped, not materialised. -->
+        <ee:transform>
+            <ee:variables>
+                <ee:set-variable variableName="envelope"><![CDATA[%dw 2.0
+output application/java
+---
+{hasDataSet: payload.DataSet != null,
+ declaredTotal: (payload.TotalRecordCount default null) as String default null,
+ sourceKey: ((payload.Key default "") as String),
+ messages: write(payload.Messages default [], "application/json", {indent: false}) as String}]]></ee:set-variable>
+            </ee:variables>
+        </ee:transform>
+        <set-variable variableName="declaredTotal" value="#[vars.envelope.declaredTotal]"/>
+        <set-variable variableName="sourceKey" value="#[vars.envelope.sourceKey]"/>
+        <set-variable variableName="sourceMessages" value="#[vars.envelope.messages]"/>
+        <choice>
+            <when expression="#[vars.envelope.hasDataSet != true]">
+                <raise-error type="RAAS:NO_DATASET" description="Response has no DataSet (error envelope)"/>
+            </when>
+        </choice>
+        <!-- Pass 2: DataSet in bounded chunks. Each chunk is serialised once, validated and inserted by one database call. -->
+        <foreach collection="#[payload.DataSet]" batchSize="${raas.chunkRows}">
+            <db:select config-ref="postgres" target="raasChunk" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
+                <db:sql>SELECT raas.stage_chunk(CAST(:run AS uuid),CAST(:chunk AS integer),CAST(:rows AS jsonb)) AS staged</db:sql>
+                <db:input-parameters>#[{run: vars.runId, chunk: vars.counter, rows: write(payload, 'application/json', {indent: false}) as String}]</db:input-parameters>
+            </db:select>
+            <set-variable variableName="chunksStaged" value="#[vars.counter]"/>
+        </foreach>
+    </sub-flow>
+</mule>

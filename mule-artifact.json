@@ -6,7 +6,8 @@
     "common.xml",
     "classifications.xml",
     "jobs.xml",
-    "ledger.xml"
+    "ledger.xml",
+    "raas.xml"
   ],
   "supportedJavaVersions": [
     "17"

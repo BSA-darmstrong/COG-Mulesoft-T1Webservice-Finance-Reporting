@@ -871,6 +871,29 @@ def equivalence(rep):
                       "and not Finance sign-off."}
 
 
+# The classification covers ONLY identity and the stated AMOUNT mapping (plus UNITS through the equivalence status). It says nothing
+# about commitment totals, descriptive fields or anything else; those are listed separately as outstanding exceptions.
+NO_DIFFERENCE_IN_SCOPE = "NO_DIFFERENCE_IN_IDENTITY_AND_AMOUNT_SCOPE"
+CLASSIFICATION_SCOPE = ("ledger/account/period identity, duplicates, response contract and AMOUNT against the stated expected quantity. "
+                        "NOT covered: commitment totals, descriptive fields, AMOUNT2, other attributes; see outstanding_exceptions.")
+# Informational comparison whose snapshot counterpart is a different quantity by construction (second account name), not an exception.
+INFORMATIONAL_COMPARISONS = {"ACCOUNTDESCRIPTION_vs_account_name2"}
+
+
+def outstanding_exceptions(rep):
+    """Differences OUTSIDE the classification scope. Reported as counts; never asserted to be explained or immaterial."""
+    out = []
+    cm = rep.get("commitments", {}).get("sum_of_six_vs_snapshot_total") or {}
+    if cm.get("not_equal"):
+        out.append({"area": "commitment_total", "differences": cm["not_equal"], "of": cm["equal"] + cm["not_equal"] + cm.get("not_comparable", 0),
+                    "status": "UNRESOLVED (Finance register FIN-09)"})
+    for name, x in (rep.get("metadata", {}).get("comparisons") or {}).items():
+        n = x["counts"].get("different", 0)
+        if n and name not in INFORMATIONAL_COMPARISONS:
+            out.append({"area": name, "differences": n, "of": sum(x["counts"].values()), "status": "UNRESOLVED (descriptive field)"})
+    return out
+
+
 def verdict(rep, snap_meta):
     """Interface difference vs source-data change. HEURISTIC; evidence is listed rather than asserted."""
     ident, diff, amt = rep["identity"], rep["differences"], rep["amount"]
@@ -898,9 +921,10 @@ def verdict(rep, snap_meta):
     if mm and not interface:
         drift.append("%d isolated amount differences, no systematic pattern (periods: %s)" % (
             mm, list(diff["amount_mismatch_by_period"])[:6]))
-    cls = "INTERFACE_DIFFERENCE_SUSPECTED" if interface else ("SOURCE_DRIFT_CANDIDATE" if drift else "NO_DIFFERENCE")
-    return {"classification": cls, "classification_is_heuristic": True, "interface_evidence": interface,
-            "drift_evidence": drift, "equivalence": equivalence(rep),
+    cls = "INTERFACE_DIFFERENCE_SUSPECTED" if interface else ("SOURCE_DRIFT_CANDIDATE" if drift else NO_DIFFERENCE_IN_SCOPE)
+    return {"classification": cls, "classification_is_heuristic": True, "classification_scope": CLASSIFICATION_SCOPE,
+            "interface_evidence": interface, "drift_evidence": drift, "outstanding_exceptions": outstanding_exceptions(rep),
+            "equivalence": equivalence(rep),
             "note": ("Classification is a heuristic. Only a fresh pipeline snapshot taken immediately before the RaaS call "
                      "separates source change from interface difference definitively."), "snapshot": snap_meta}
 
@@ -913,6 +937,7 @@ def render_markdown(rep, timing, payload=None, extraction=None):
          "Generated %s. Read-only on both sides. Contains financial samples: keep out of Git." %
          datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ"), "",
          "**Classification (heuristic): %s**" % v["classification"],
+         "Classification scope: %s" % v["classification_scope"],
          "**Equivalence status: %s** (%s on %s rows). %s" % (eq["status"], eq["hypothesis"], eq["rows_evaluated"], eq["caveat"]), ""]
     L += ["## Timing", ""] + ["- %s: %s" % (k, ("%.0f ms" % x) if x is not None else "n/a") for k, x in timing.items()] + [""]
     if payload:
@@ -983,6 +1008,9 @@ def render_markdown(rep, timing, payload=None, extraction=None):
         ce = rep["commitment_exceptions"]["summary"]
         L += ["## Commitment total exceptions (detail only in the local JSON)", ""] + \
              ["- %s: %s" % (k, v_) for k, v_ in ce.items()] + [""]
+    ox = v["outstanding_exceptions"]
+    L += ["## Outstanding exceptions outside the classification scope", ""] + (
+        ["- %s: %s of %s differ; %s" % (e["area"], e["differences"], e["of"], e["status"]) for e in ox] or ["- none detected in the compared fields"]) + [""]
     L += ["## Evidence", ""] + ["- interface: " + e for e in v["interface_evidence"]] + \
          ["- drift: " + e for e in v["drift_evidence"]] + ["", v["note"], ""]
     return "\n".join(L)
@@ -1001,6 +1029,19 @@ def _check_output_dir(out):
         ign = subprocess.run([g, "-C", absout, "check-ignore", "-q", absout], capture_output=True)
         if ign.returncode != 0:
             raise RuntimeError("Output directory %s is inside a git work tree and not ignored; choose an ignored path (e.g. tmp/)" % absout)
+
+
+EXIT_CLEAN, EXIT_DIFFERENCES, EXIT_COULD_NOT_RUN, EXIT_SCOPE_CLEAN_WITH_EXCEPTIONS = 0, 1, 2, 3
+
+
+def exit_code(rep, extraction):
+    """0 = contract valid, nothing differs in the classification scope AND no outstanding exception detected in compared fields.
+    1 = contract problem or a difference inside the classification scope. 3 = the scope is clean but exceptions outside it remain
+    (commitment totals, descriptive fields). 2 = could not run. Exit 0 is never a statement about Finance acceptance."""
+    contract_ok = not extraction["contract_issues"] and not extraction["field_coverage"]["missing_or_partial"]
+    if not contract_ok or rep["verdict"]["classification"] != NO_DIFFERENCE_IN_SCOPE:
+        return EXIT_DIFFERENCES
+    return EXIT_SCOPE_CLEAN_WITH_EXCEPTIONS if rep["verdict"]["outstanding_exceptions"] else EXIT_CLEAN
 
 
 def main(argv=None):
@@ -1087,8 +1128,7 @@ def main(argv=None):
     with open(os.path.join(a.out, "recon-%s.md" % stamp), "x", encoding="utf-8") as f:
         f.write(md)
     print(md)
-    contract_ok = not ex["contract_issues"] and not ex["field_coverage"]["missing_or_partial"]
-    return 0 if (rep["verdict"]["classification"] == "NO_DIFFERENCE" and contract_ok) else 1
+    return exit_code(rep, ex)
 
 
 if __name__ == "__main__":

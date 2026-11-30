@@ -36,3 +36,18 @@ ledger:
   minPreviousRatio: "0.80"
   allowEmptyPeriods: "false" # no missing/empty balance response becomes zero
   publishEnabled: "false" # separate gate: publication of a validated run (ledger.enabled alone only stages)
+
+# Isolated RaaS TEST ingestion (V004, schema raas). Manual, loopback-only, disabled by default. It never publishes to finance.*.
+raas:
+  enabled: "false"
+  sourceEnvironment: "UNCONFIGURED" # must be TEST; the database also refuses anything else
+  service: "COGFinanceLedgerExtractionTest" # logical RaaS service name (appended to t1.basePath + /Api/RaaS/v1/)
+  contract: "RaaS 31-field contract (TEST discovery 30 Nov 2026)"
+  ledgers: "27JLACT,27JLBUDA"
+  pageSize: "250000" # single request; the service reported TotalRecordCount 206,639
+  chunkRows: "2000" # rows per database call; to be tuned by measurement, not assumed optimal
+  maxChunkRows: "20000" # database-side ceiling recorded on the run
+  inMemoryKb: "1024" # in-memory buffer of the repeatable file-store stream; the rest spills to temporary disk
+  timeoutMs: "120000"
+  minAccounts: "1"
+  minPreviousRatio: "0.80"
