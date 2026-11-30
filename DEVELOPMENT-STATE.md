@@ -66,6 +66,12 @@ Power BI prototype, not production.
 - `reports/dp-monitoring/DPMonitoring.pbip` (PBIR + TMDL, Import mode on the five `dp_monitoring.v_*` views, credentials not stored; see its README). Pages: DP Overview, Failure Analysis, Outstanding Jobs. Existing Finance reports untouched; not published.
 - Structural validation only: JSON well-formed, 76 visual field bindings resolve to model columns/measures, model columns match V005 view definitions. Desktop open/refresh NOT performed (needs operator sign-in as `powerbi_finance`); schema versions (report 3.0.0, page 2.0.0, visualContainer 2.0.0, pbir 4.0, TMDL compat 1567) unverified against the installed Desktop.
 
+### DP monitoring live load ACCEPTED (30 Nov 2026, operator-confirmed): both snapshot batches loaded; all five views passed
+- Operator reports the live ingestion and all five `dp_monitoring.v_*` view checks passed (TEST). Console output was held by the operator; **batch_ids are not recorded here** (they are random UUIDs in `dp_monitoring.import_batch`; query `batch_id, snapshot_kind, source_file_sha256` for the record).
+- Accepted immutable batches (source SHA-256 computed independently by the dry run, same files): FINISHED `COG DP Monitoring - Ci Jobs - TEST (1).xlsx` 3,198 rows `bd40c45c24a5e138e9295c3f6946bb0f3af05937b7fc97cc5b1e43e1cd8e7781`; OUTSTANDING `COG DP Monitoring - Ci Jobs - TEST (3).xlsx` 108 rows `b3494f7a4ec140cb34e613770820ae594a9a38af09f065fa74ded491ae81999f`. Snapshot reference times are INFERRED (17:37:44 / 17:46:45 Perth, assumed zone), not capture times.
+- Working environment: `tools/dp_monitoring/Run-DpIngest.ps1` ran from the VS Code PowerShell terminal with process-scope `RemoteSigned` execution policy. Python resolution difference between that terminal and the agent shell: operator-reported, **detail not supplied to the agent; to be added** (the agent shell resolves Python 3.11.9 from the user profile; the loader uses `python -I` and standard library only).
+- Power BI report: age is labelled "age at query/refresh"; reference times labelled INFERRED vs operator-supplied. Open `reports/dp-monitoring/DPMonitoring.pbip`.
+
 ### Cursor-retention fix history (ledger flow)
 
 | Commit | Change | Live TEST outcome |

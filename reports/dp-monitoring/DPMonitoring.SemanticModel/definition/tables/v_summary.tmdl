@@ -39,7 +39,11 @@ table v_summary
 	measure 'Outstanding Snapshot Reference' = CALCULATE(MAX(v_summary[snapshot_reference_time]), v_summary[snapshot_kind] = "OUTSTANDING")
 		formatString: yyyy-mm-dd hh:nn:ss
 
-	measure 'Data Banner' = "TEST DATA | Source: " & SELECTEDVALUE(v_summary[source_environment], "n/a") & " | Finished snapshot ref: " & FORMAT([Finished Snapshot Reference], "yyyy-mm-dd hh:nn:ss") & " (" & CALCULATE(SELECTEDVALUE(v_summary[snapshot_reference_basis]), v_summary[snapshot_kind] = "FINISHED") & ")" & " | Outstanding snapshot ref: " & FORMAT([Outstanding Snapshot Reference], "yyyy-mm-dd hh:nn:ss") & " (" & CALCULATE(SELECTEDVALUE(v_summary[snapshot_reference_basis]), v_summary[snapshot_kind] = "OUTSTANDING") & ")" & " | Times: Australia/Perth local (assumed) | Imported: " & FORMAT(CALCULATE(MAX(v_summary[imported_at]), v_summary[snapshot_kind] = "FINISHED"), "yyyy-mm-dd hh:nn") & " | Age at refresh: " & FORMAT(CALCULATE(MAX(v_summary[snapshot_age_minutes]), v_summary[snapshot_kind] = "OUTSTANDING"), "#,0") & " min (outstanding)"
+	measure 'Finished Reference Basis' = IF(CALCULATE(SELECTEDVALUE(v_summary[snapshot_reference_basis]), v_summary[snapshot_kind] = "FINISHED") = "INFERRED_MAX_OBSERVED_ACTIVITY_TIME", "INFERRED from latest activity, not actual capture time", "operator-supplied capture time")
+
+	measure 'Outstanding Reference Basis' = IF(CALCULATE(SELECTEDVALUE(v_summary[snapshot_reference_basis]), v_summary[snapshot_kind] = "OUTSTANDING") = "INFERRED_MAX_OBSERVED_ACTIVITY_TIME", "INFERRED from latest activity, not actual capture time", "operator-supplied capture time")
+
+	measure 'Data Banner' = "TEST DATA | Source: " & SELECTEDVALUE(v_summary[source_environment], "n/a") & " | Finished snapshot reference: " & FORMAT([Finished Snapshot Reference], "yyyy-mm-dd hh:nn:ss") & " [" & [Finished Reference Basis] & "]" & " | Outstanding snapshot reference: " & FORMAT([Outstanding Snapshot Reference], "yyyy-mm-dd hh:nn:ss") & " [" & [Outstanding Reference Basis] & "]" & " | Times: Australia/Perth local (assumed) | Imported: " & FORMAT(CALCULATE(MAX(v_summary[imported_at]), v_summary[snapshot_kind] = "FINISHED"), "yyyy-mm-dd hh:nn") & " | Age at query/refresh (outstanding): " & FORMAT(CALCULATE(MAX(v_summary[snapshot_age_minutes]), v_summary[snapshot_kind] = "OUTSTANDING"), "#,0") & " min"
 
 	column snapshot_kind
 		dataType: string
