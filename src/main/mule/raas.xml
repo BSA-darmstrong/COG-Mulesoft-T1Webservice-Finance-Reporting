@@ -136,10 +136,12 @@ output application/json indent=false
          payload arrives as raw gzip bytes and the JSON reader fails at the 0x1F magic byte. No compression module is a dependency of
          this application, so the request asks for identity encoding (about 208 MB on the wire instead of about 3 MB). Confirm the
          service honours it on TEST; if it forces gzip, add the Mule Compression module (a new dependency needing separate approval).
-         ONE GET, streamed. The response is a repeatable FILE-STORE stream with a small in-memory buffer: bytes beyond the buffer
-         spill to local temporary disk, so heap use stays bounded while the document can be read twice (the declared total and
-         Key come AFTER the large DataSet in the envelope, so they need a second sequential pass). Both DataWeave reads use the
-         streaming reader. Numbers stay DataWeave Number (arbitrary precision): they are never converted to double. -->
+         ONE GET, ONE PASS, streamed (measured, see docs/raas-ingestion-design.md 5A). The response is a NON-REPEATABLE stream read by the DataWeave
+         streaming reader. Reading it twice (repeatable file-store stream, or any second DataWeave read) made the reader index/materialise
+         the whole 208 MB document and exhausted the 1024 MB heap, even when only the trailer was selected. So the envelope is consumed ONCE,
+         in document order, by iterating its top-level fields: DataSet (an array, consumed in bounded batches, each staged by one database call),
+         then TotalRecordCount, Key and Messages, which the source places AFTER the DataSet. Nothing is sealed until all four have been seen and
+         the database has checked row count, identities, account consistency and Messages. Numbers stay DataWeave Number (never double). -->
     <sub-flow name="raas-stream-and-stage">
         <set-variable variableName="requestStartMs" value="#[now() as Number {unit: 'milliseconds'}]"/>
         <http:request config-ref="t1_session_http"
@@ -147,7 +149,7 @@ output application/json indent=false
                       path="#[p('t1.basePath') ++ '/Api/RaaS/v1/' ++ p('raas.service')]"
                       responseTimeout="${raas.timeoutMs}"
                       outputMimeType="application/json; streaming=true">
-            <ee:repeatable-file-store-stream inMemorySize="${raas.inMemoryKb}" bufferUnit="KB"/>
+            <non-repeatable-stream/>
             <http:headers>#[{'Accept': 'application/json', 'Accept-Encoding': 'identity', 'Cookie': vars.t1Session}]</http:headers>
             <http:query-params>#[{pageSize: p('raas.pageSize'), page: '1'}]</http:query-params>
             <http:response-validator>
@@ -168,34 +170,37 @@ output application/json indent=false
                 <raise-error type="RAAS:HTTP_STATUS" description="Source did not return 200"/>
             </when>
         </choice>
-        <!-- Pass 1: envelope fields only, read in DOCUMENT ORDER (DataSet, TotalRecordCount, Key, Messages) because the streaming reader
-             only moves forward. The DataSet array itself is skipped, not materialised. -->
-        <ee:transform>
-            <ee:variables>
-                <ee:set-variable variableName="envelope"><![CDATA[%dw 2.0
-output application/java
----
-{hasDataSet: payload.DataSet != null,
- declaredTotal: (payload.TotalRecordCount default null) as String default null,
- sourceKey: ((payload.Key default "") as String),
- messages: write(payload.Messages default [], "application/json", {indent: false}) as String}]]></ee:set-variable>
-            </ee:variables>
-        </ee:transform>
-        <set-variable variableName="declaredTotal" value="#[vars.envelope.declaredTotal]"/>
-        <set-variable variableName="sourceKey" value="#[vars.envelope.sourceKey]"/>
-        <set-variable variableName="sourceMessages" value="#[vars.envelope.messages]"/>
+        <set-variable variableName="dataSetSeen" value="#[false]"/>
+        <set-variable variableName="declaredTotal" value="#[null]"/>
+        <set-variable variableName="sourceKey" value="#['']"/>
+        <set-variable variableName="sourceMessages" value="#['[]']"/>
+        <foreach collection="#[payload pluck ((v, k) -> {name: k as String, value: v})]">
+            <choice>
+                <when expression="#[payload.name == 'DataSet']">
+                    <set-variable variableName="dataSetSeen" value="#[true]"/>
+                    <foreach collection="#[payload.value]" batchSize="${raas.chunkRows}">
+                        <db:select config-ref="postgres" target="raasChunk" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
+                            <db:sql>SELECT raas.stage_chunk(CAST(:run AS uuid),CAST(:chunk AS integer),CAST(:rows AS jsonb)) AS staged</db:sql>
+                            <db:input-parameters>#[{run: vars.runId, chunk: vars.counter, rows: write(payload, 'application/json', {indent: false}) as String}]</db:input-parameters>
+                        </db:select>
+                        <set-variable variableName="chunksStaged" value="#[vars.counter]"/>
+                    </foreach>
+                </when>
+                <when expression="#[payload.name == 'TotalRecordCount']">
+                    <set-variable variableName="declaredTotal" value="#[payload.value as String]"/>
+                </when>
+                <when expression="#[payload.name == 'Key']">
+                    <set-variable variableName="sourceKey" value="#[payload.value as String]"/>
+                </when>
+                <when expression="#[payload.name == 'Messages']">
+                    <set-variable variableName="sourceMessages" value="#[write(payload.value, 'application/json', {indent: false}) as String]"/>
+                </when>
+            </choice>
+        </foreach>
         <choice>
-            <when expression="#[vars.envelope.hasDataSet != true]">
+            <when expression="#[vars.dataSetSeen != true]">
                 <raise-error type="RAAS:NO_DATASET" description="Response has no DataSet (error envelope)"/>
             </when>
         </choice>
-        <!-- Pass 2: DataSet in bounded chunks. Each chunk is serialised once, validated and inserted by one database call. -->
-        <foreach collection="#[payload.DataSet]" batchSize="${raas.chunkRows}">
-            <db:select config-ref="postgres" target="raasChunk" targetValue="#[output application/java --- read(write(payload,'application/json'),'application/json')]">
-                <db:sql>SELECT raas.stage_chunk(CAST(:run AS uuid),CAST(:chunk AS integer),CAST(:rows AS jsonb)) AS staged</db:sql>
-                <db:input-parameters>#[{run: vars.runId, chunk: vars.counter, rows: write(payload, 'application/json', {indent: false}) as String}]</db:input-parameters>
-            </db:select>
-            <set-variable variableName="chunksStaged" value="#[vars.counter]"/>
-        </foreach>
     </sub-flow>
 </mule>

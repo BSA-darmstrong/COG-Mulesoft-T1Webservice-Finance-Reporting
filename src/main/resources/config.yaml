@@ -47,7 +47,6 @@ raas:
   pageSize: "250000" # single request; the service reported TotalRecordCount 206,639
   chunkRows: "2000" # rows per database call; to be tuned by measurement, not assumed optimal
   maxChunkRows: "20000" # database-side ceiling recorded on the run
-  inMemoryKb: "1024" # in-memory buffer of the repeatable file-store stream; the rest spills to temporary disk
   timeoutMs: "120000"
   minAccounts: "1"
   minPreviousRatio: "0.80"

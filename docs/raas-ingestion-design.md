@@ -171,31 +171,44 @@ Finance accepts RaaS as the source of truth once the gaps in section 3 are close
 ## 5A. Implementation and measurements (30 Nov 2026, local, synthetic)
 
 Implemented, all disabled/isolated: [V004](../db/migrations/V004__raas_test_ingestion_isolated.sql) (schema `raas`: run, chunk, account, period_balance; five writer functions; TEST-only; `promotion_status` constrained to `NOT_PROMOTED`;
-append-only facts), [raas.xml](../src/main/mule/raas.xml) (manual loopback trigger `/internal/sync/raas/stage`, `raas.enabled=false` by default, one GET without retry, chunked staging, seal), operator scripts and the
-[execution procedure](raas-test-execution-procedure.md). Design choices: single request; account-level attributes stored once per account (required identical on every period row, otherwise the run fails); no fabricated debit, credit,
+append-only facts), [raas.xml](../src/main/mule/raas.xml) (manual loopback trigger `/internal/sync/raas/stage`, `raas.enabled=false` by default, one GET without retry, **single-pass streamed staging**, seal), operator scripts and the
+[execution procedure](raas-test-execution-procedure.md). Design choices: account-level attributes stored once per account (required identical on every period row, otherwise the run fails); no fabricated debit, credit,
 period sequence, balance or commitment total; RaaS description fields stored under RaaS-specific names (FIN-10/FIN-11); the existing classification lookup and standard extraction are untouched.
 
-Evidence (disposable PostgreSQL 18 and a **private copy of the installed Mule EE 4.12.4 runtime**, loopback HTTPS stub serving a SYNTHETIC 31-field response; no TechnologyOne request, no financial data):
+**Streaming design (qualified).** One GET; the response is a *non-repeatable* stream read once by the DataWeave streaming reader, iterating the envelope's top-level fields in document order: `DataSet` is consumed in batches of 2,000 rows (each staged by one `raas.stage_chunk` call), then `TotalRecordCount`, `Key` and `Messages` (which the source emits after the DataSet) are read from the same pass. The run is sealed (VALIDATED) only by `raas.run_complete`, which checks declared total = staged rows, empty Messages, contiguous chunk sequence, identity uniqueness (primary key), account-attribute consistency, expected ledgers and floors. A missing DataSet (error envelope), non-empty Messages or a wrong declared total fail the run (runtime tests `tampered_*`, `error_envelope`).
+
+Evidence (disposable PostgreSQL 18; **private copy of the installed Mule EE 4.12.4 runtime**; loopback HTTPS stub serving a SYNTHETIC 31-field response of the live size class; no TechnologyOne request, no financial data):
 
 | Result | Value | Status |
 | --- | --- | --- |
-| End-to-end staging, 600 rows, several chunks | STAGED and sealed; 20-digit and 1e-18 canaries and leading-zero codes preserved exactly through gzip-free stream, DataWeave, JDBC, jsonb, numeric; no `finance.*` change | passed (`tests/local_runtime_raas.py`) |
-| **Staging, 60,000 rows (about 60 MB decoded), 30 chunks of 2,000** | **STAGED and VALIDATED**, about 23-27 s in Mule; effective heap was the installed 1024 MB (see invalid comparisons) | **passed**; one synthetic run, not TechnologyOne timing |
-| **Staging, 206,639 rows (about 208 MB decoded)** | **`java.lang.OutOfMemoryError: Java heap space`** after about 22-26 s, at every attempted setting | **FAILED. Full-volume memory qualification is OUTSTANDING.** |
+| Small staging (600 rows, several chunks) | STAGED; 20-digit and 1e-18 decimals and leading-zero codes exact end to end; no `finance.*` change | passed |
+| Tampered trailer (Messages present, declared total +1), error envelope, HTTP 500/401 | run FAILED (never VALIDATED), safe error class only, `finance.ledger_generation` unchanged | passed |
+| 60,000 rows, first design | STAGED, about 23-27 s | passed (superseded design) |
+| **206,639 rows (about 208 MB decoded), single-pass design, effective heap 1024 MB (confirmed by `jcmd VM.flags`)** | **STAGED and VALIDATED: 206,639 rows, 32,714 accounts, 104 chunks; 126 s in Mule (128.5 s wall); live heap after a forced full GC 223 MB; peak heap in use 953 MB (includes uncollected garbage; old generation peak 589 MB); 64 young/mixed collections totalling 0.82 s; no OutOfMemoryError** | **passed** (one synthetic run; not TechnologyOne timing) |
 
-**Invalid heap-size comparisons.** The full-volume run was repeated at nominal heaps of 1024, 512 and 256 MB. Those three results are **not a comparison**: the override (`wrapper-additional.conf`, then `-Xmx`) did not take effect;
-`jstat` showed 1,023 MB heap in use in all three, i.e. the installed `wrapper.conf` value (1024 MB) governed every run. What the data support is only: the flow fails with OOM at 1,024 MB on a 208 MB payload. The harness now edits the
-private runtime copy's `wrapper.conf` (`tests/local_runtime_raas.py`); later heap figures can be trusted only from that version. A 256 MB target is not a requirement; the objective is reliable full-volume ingestion within 1,024 MB.
+Headroom reading: what survives a full GC after the run is 223 MB of the 1,024 MB heap (mostly the runtime itself), so the live set of the flow is small and bounded by the batch size; the 953 MB peak is G1 not collecting until it must. This supports full volume within 1,024 MB but is one run: repeat runs, a bigger batch and concurrent runtime load are not measured, and the TEST payload will differ in content (not in size class).
 
-**Diagnostic findings (reproduce with `tests/experiments/raas_stream_variants.py`; scripts are experiments, never part of the deployable flow):**
-- The envelope pass alone (`payload.TotalRecordCount` etc. on the repeatable file-store stream, DataWeave `streaming=true` on the response) left 770-919 MB of old generation in use at 60,000 rows, and an explicit `input payload application/json streaming=true`
-  made no difference. **Working hypothesis, not established:** the reader materialises the DataSet instead of skipping it, which would explain the full-volume OOM. Next experiments: non-repeatable stream with no second pass (count rows while chunking; declared total unavailable until a trailer strategy exists), or a
-  different chunking mechanism than `foreach` over `payload.DataSet`.
-- The last experiment (60,000 rows, pass-1-only and explicit-streaming variants, with the heap now genuinely 256 MB via `wrapper.conf`) **timed out in the harness with no result** (no deployment or request completed within its limit); it is inconclusive and was not repeated at the user's direction. No valid sub-1024 MB measurement exists.
-- The HTTP requester (connector 1.12.0, runtime 4.12.4) does **not** decompress gzip: the JSON reader failed at byte 0x1F. The flow therefore requests `Accept-Encoding: identity` (about 208 MB on the wire instead of about 3 MB); the service honouring it is unverified.
-- Mule 4.12 loads a packaged application from `META-INF/mule-artifact/artifact.ast`, so editing XML inside a built jar has no effect unless the AST is removed; and packaged XML has CRLF line endings. Both matter for patch-based experiments.
-- `ee:repeatable-file-store-stream` (EE namespace) is the valid element in `http:request`; the core-namespace name is rejected by the schema.
-- On a failing run the flow returns only a safe error class (for example `DB:QUERY_EXECUTION`) and logs nothing: diagnosis needs a debug copy (the experiment script builds one; the committed flow carries no debug handling).
+**What caused the earlier OutOfMemoryError (experiments, all at 206,639 rows with the effective heap confirmed 1,024 MB; reproduce with `tests/experiments/raas_stream_variants.py` against the *first* flow, commit `ade0842`):**
+
+| Variant | Result | Reading |
+| --- | --- | --- |
+| HTTP receive only, repeatable file-store stream, or non-repeatable, no parsing | no OOM; about 7 s | receiving 208 MB is not the problem |
+| Envelope read on the repeatable file-store stream (`DataSet != null`, trailer fields) | **OOM** | a DataWeave read of the repeatable cursor builds an in-memory index/structure of the whole document |
+| Same with explicit `input payload application/json streaming=true` | **OOM** | the explicit streaming declaration did not change that |
+| Trailer-only read (no DataSet access) on the repeatable stream | **OOM** | even selecting only fields after the array does not avoid it |
+| Non-repeatable stream + `foreach` over `payload.DataSet`, no second read | **no OOM**, all 104 chunks staged in 87 s | the DataWeave streaming reader does stream when the stream cannot be repeated |
+| Trailer read after the foreach on the consumed non-repeatable stream | fails (stream consumed, `Unexpected character ' '`) | the trailer cannot be read afterwards |
+| **One `foreach` over the envelope's top-level fields (`payload pluck`), nested batched `foreach` for the DataSet** | **STAGED with declared total, Key and Messages captured in the same pass; full volume passed (126 s)** | selected design |
+
+Disk-backed streaming (the file-store strategy) is therefore not needed and is not used; it is exactly the configuration that failed. These are observations of Mule EE 4.12.4 with HTTP connector 1.12.0 and DataWeave on this machine, not universal product limits; vendor documentation was not re-checked for a tuned indexed reader.
+
+**Earlier invalid comparison (retained as a correction).** The first full-volume runs at nominal 1024/512/256 MB all ran at the installed 1,024 MB (override ineffective; `jstat` showed 1,023 MB in use each time), so they are not a comparison. The harness now edits the private runtime's `wrapper.conf` and refuses a measurement whose effective `MaxHeapSize` (jcmd) differs from the intended one. The only sub-1024 MB attempt (256 MB) timed out with no result. Minimum heap was deliberately not investigated.
+
+**Other findings.**
+- The HTTP requester (connector 1.12.0, runtime 4.12.4) did **not** decompress a gzip response in these tests: the JSON reader failed at byte 0x1F. The flow therefore requests `Accept-Encoding: identity` (about 208 MB on the wire instead of about 3 MB); the TEST service honouring it is unverified. This is an observed connector behaviour here; a compression module or a connector setting was not evaluated because the single-pass design works without them.
+- Mule 4.12 loads a packaged application from `META-INF/mule-artifact/artifact.ast`, so editing XML inside a built jar has no effect unless the AST is removed; packaged XML has CRLF line endings.
+- `ee:repeatable-file-store-stream` (EE namespace) is the valid element in `http:request`; the core-namespace name is rejected.
+- On a failing run the flow returns only a safe error class and logs nothing: diagnosis needs a debug copy (the experiment script builds one; the committed flow carries no debug handling).
 
 ## 6. Limitations
 

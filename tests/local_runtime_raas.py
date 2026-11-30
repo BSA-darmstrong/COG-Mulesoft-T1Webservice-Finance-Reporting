@@ -6,7 +6,7 @@ Opt-in, like tests/local_runtime_acceptance.py:
   FINANCE_OFFLINE_PG_BIN   PostgreSQL bin directory         FINANCE_MULE_HOME  installed Mule standalone directory (copied)
   FINANCE_MULE_JAR         packaged JAR (default target/*-mule-application.jar)
   FINANCE_RAAS_MEASURE=1   also run the full-size measurement (about 208 MB decoded); writes tmp/raas-measurements/*.json
-  FINANCE_RAAS_HEAPS       comma list of Mule heap sizes in MB for the measurement (default 1024,512,256)
+  FINANCE_RAAS_HEAPS       comma list of Mule heap sizes in MB for the measurement (default 1024; the installed runtime's heap)
   FINANCE_RAAS_ROWS        measurement row count (default 206639)
 
 The stub proves local transport and memory behaviour on the REAL Mule 4.12.x runtime. It does not establish TechnologyOne behaviour,
@@ -142,6 +142,17 @@ class RaasStub:
                     self.send_response(200)
                     self.send_header('Content-Type', 'application/json; charset=utf-8')
                     self.send_header('Content-Length', str(len(out))); self.end_headers(); self.wfile.write(out); return
+                if stub.scenario in ('tamper_messages', 'tamper_total'):   # small payloads only: rewrite the envelope trailer
+                    with gzip.open(stub.payload_path, 'rb') as f:
+                        doc = f.read().decode('utf-8')
+                    if stub.scenario == 'tamper_messages':
+                        doc = doc.replace('"Messages":[]', '"Messages":[{"Code":"X","Text":"y"}]')
+                    else:
+                        doc = re.sub(r'"TotalRecordCount":(\d+)', lambda m: '"TotalRecordCount":%d' % (int(m.group(1)) + 1), doc)
+                    out = doc.encode('utf-8')
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.send_header('Content-Length', str(len(out))); self.end_headers(); self.wfile.write(out); return
                 gzip_ok = 'gzip' in (self.headers.get('Accept-Encoding') or '').lower()
                 if gzip_ok:
                     size = os.path.getsize(stub.payload_path)
@@ -235,6 +246,18 @@ class RaasMule:
         except urllib.error.HTTPError as error:
             return error.code, error.headers.get('Content-Type'), error.read().decode('utf-8')
 
+    def effective_max_heap_mb(self, pid):
+        """The JVM's ACTUAL MaxHeapSize (jcmd VM.flags), so a measurement can never silently run at a different heap than intended."""
+        if not pid:
+            return None
+        try:
+            out = subprocess.run([str(Path(os.environ['JAVA_HOME']) / 'bin' / 'jcmd.exe'), str(pid), 'VM.flags'],
+                                 capture_output=True, text=True, timeout=30).stdout
+            m = re.search(r'-XX:MaxHeapSize=(\d+)', out)
+            return round(int(m.group(1)) / 1048576) if m else None
+        except Exception:   # noqa: BLE001
+            return None
+
     def measure_during(self, call, interval=0.5):
         """Run call() while sampling the JVM (jstat -gc heap used; working set). Returns (result, summary)."""
         pid = self.jvm_pid()
@@ -266,7 +289,17 @@ class RaasMule:
             stop.set()
             thread.join(timeout=15)
         wall = time.time() - t0
-        summary = {'jvm_pid_found': bool(pid), 'wall_seconds': round(wall, 1), 'heap_max_mb': self.heap_mb, 'samples': len(samples)}
+        live_after_gc = None
+        if pid:   # live set: force a full GC after the request and read what survives
+            try:
+                subprocess.run([str(Path(os.environ['JAVA_HOME']) / 'bin' / 'jcmd.exe'), str(pid), 'GC.run'], capture_output=True, timeout=60)
+                out = subprocess.run([jstat, '-gc', str(pid)], capture_output=True, text=True, timeout=10).stdout.strip().splitlines()
+                g = dict(zip(out[0].split(), [float(x) for x in out[-1].split()]))
+                live_after_gc = round((g['S0U'] + g['S1U'] + g['EU'] + g['OU']) / 1024, 1)
+            except Exception:   # noqa: BLE001
+                pass
+        summary = {'jvm_pid_found': bool(pid), 'wall_seconds': round(wall, 1), 'heap_max_mb': self.heap_mb, 'samples': len(samples),
+                   'effective_max_heap_mb': self.effective_max_heap_mb(pid), 'heap_used_after_full_gc_mb': live_after_gc}
         if samples:
             summary.update({'peak_heap_used_mb': round(max(s['heap_used_mb'] for s in samples), 1),
                             'peak_old_gen_used_mb': round(max(s['old_used_mb'] for s in samples), 1),
@@ -439,6 +472,14 @@ class EnabledSmallPayload(unittest.TestCase):
             self.assertEqual((status, value['status'], value['errorCode'], value['auditRecorded']), (502, 'FAILED', code, True), text)
             self.assertNotIn(base.SESSION, text)
 
+    def test_tampered_trailer_is_rejected_and_the_run_is_failed_not_validated(self):
+        for scenario in ('tamper_messages', 'tamper_total'):
+            self.env.stub.scenario = scenario
+            status, _, value, text = parsed(self.env.post())
+            self.assertEqual((status, value['status'], value['errorCode']), (502, 'FAILED', 'DB:QUERY_EXECUTION'), text)
+            self.assertEqual(self.env.q(f"SELECT status FROM raas.run WHERE run_id='{value['runId']}';"), 'FAILED')
+            self.assertEqual(self.env.q("SELECT count(*) FROM finance.ledger_generation;"), '0')
+
     def test_runs_are_independent_and_ordered(self):
         a = parsed(self.env.post())[2]['runId']
         b = parsed(self.env.post())[2]['runId']
@@ -452,7 +493,7 @@ class FullSizeMeasurement(unittest.TestCase):
 
     def test_measure(self):
         rows = int(os.environ.get('FINANCE_RAAS_ROWS', '206639'))
-        heaps = [int(x) for x in os.environ.get('FINANCE_RAAS_HEAPS', '1024,512,256').split(',')]
+        heaps = [int(x) for x in os.environ.get('FINANCE_RAAS_HEAPS', '1024').split(',')]
         chunk = int(os.environ.get('FINANCE_RAAS_CHUNK', '2000'))
         payload = synthetic(rows, 'full')
         results = []
@@ -467,12 +508,13 @@ class FullSizeMeasurement(unittest.TestCase):
                     value = json.loads(text)
                     entry.update({'status': value.get('status'), 'error_code': value.get('errorCode'),
                                   'chunks': value.get('chunks'), 'mule_elapsed_ms': value.get('muleElapsedMs')})
+                    self.assertEqual(entry.get('effective_max_heap_mb'), heap, 'the JVM heap is not the intended one: measurement invalid')
                     if value.get('status') == 'STAGED':
                         run = value['runId']
                         entry['staged_rows'] = int(env.q(f"SELECT count(*) FROM raas.period_balance WHERE run_id='{run}';"))
                         entry['accounts'] = int(env.q(f"SELECT count(*) FROM raas.account WHERE run_id='{run}';"))
                         entry['decoded_bytes_header_in_db'] = env.q(f"SELECT coalesce(decoded_bytes::text,'null') FROM raas.run WHERE run_id='{run}';")
-                        entry['temp_dir_peak_note'] = 'see mule log / disk; file-store stream spills beyond the in-memory buffer'
+                        entry['stream'] = 'non-repeatable single pass; no spill to disk'
                 except ValueError:
                     entry['body_excerpt'] = text[:200]
                 log = env.mule.tail(6000)

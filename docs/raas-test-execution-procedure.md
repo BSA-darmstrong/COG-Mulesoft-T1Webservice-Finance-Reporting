@@ -1,7 +1,7 @@
 # RaaS TEST ingestion: operator-assisted execution procedure
 
 Status 30 Nov 2026. **Procedure only; nothing in it has been executed against the shared database or TechnologyOne.**
-**Do not run section 4 (the measured full-volume request) yet: full-volume memory qualification is OUTSTANDING.** On the local runtime copy the flow staged 60,000 synthetic rows but failed with `OutOfMemoryError` at 206,639 rows within the 1024 MB heap ([design 5A](raas-ingestion-design.md)). Sections 2-3 (migration, deployment, smoke checks) may be approved and run independently. It covers the isolated
+Memory qualification (local runtime copy, synthetic data): the single-pass flow staged 206,639 rows (about 208 MB decoded) within the 1024 MB heap, live heap 223 MB after a full GC ([design 5A](raas-ingestion-design.md)). That is one synthetic run: the live TEST run is still the first with real content and must be measured (section 4). It covers the isolated
 pathway (V004 schema `raas`, flow `src/main/mule/raas.xml`) that stages one RaaS response and **stops there**. It never promotes data to the
 existing reporting contract, never changes a published snapshot or the current pointer, and never touches the Power BI views. The standard
 extraction (ListAccountsByLedgerName + PeriodBalancesByLedgerName, `ledger.xml`) is unchanged and remains the fallback.
@@ -64,12 +64,10 @@ Package: `mvn clean package` (adds `raas.xml`; `mule-artifact.json` lists it). A
 | `raas.enabled` | `true` | default `false`; with it false the endpoint answers 503 and does nothing |
 | `raas.sourceEnvironment` | `TEST` | any other value is refused by the flow and by the database |
 | `raas.chunkRows` | `2000` (start) | rows per database call; tune only with measurements |
-| `raas.inMemoryKb` | `1024` | in-memory part of the repeatable file-store stream; the remainder spills to Mule's temp directory (about the decoded payload size, see below) |
 
-Memory: the installed runtime runs with `wrapper.java.initmemory`/`maxmemory` = 1024 MB. The measurements in the [design](raas-ingestion-design.md) section 5A
-say how much of that the streaming flow needs; do not raise the heap before measuring.
+Memory: the installed runtime runs with `wrapper.java.initmemory`/`maxmemory` = 1024 MB, which the single-pass flow was qualified against (design 5A). Confirm the effective heap on the real JVM (`jcmd <pid> VM.flags`) before the run; do not raise it.
 
-Disk: with identity encoding the response is about 208 MB; ensure the runtime's temp volume has at least 1 GB free (the file-store stream spills there and is deleted after the request).
+Disk: the response is streamed once and not written to disk (no file-store spill).
 
 Smoke checks (no source request, no database write):
 
@@ -120,7 +118,7 @@ for the affected jobs and classifications; record counts only.
 | --- | --- | --- |
 | 1 | HTTP 200, `STAGED`, `NOT_PROMOTED`; run row `VALIDATED` | response file, `raas.run` |
 | 2 | `stagedRows` = `declaredTotal` = `TotalRecordCount` of the response | `validation` |
-| 3 | No Mule `OutOfMemoryError`; peak heap below the configured maximum with margin | Mule log, `Measure-MuleProcess` CSV |
+| 3 | No Mule `OutOfMemoryError`; peak heap below the configured maximum with margin (local synthetic reference: 953 MB peak in use, 223 MB live after full GC) | Mule log, `Measure-MuleProcess` CSV |
 | 4 | `compare_with_snapshot` matches the expectations above (or each difference is explained as source change) | query output |
 | 5 | `finance.ledger_current`, `ledger_generation` and the two Power BI views unchanged (the assertion script reports counts; `fingerprint.sql` identical) | assertions, fingerprint |
 | 6 | Times recorded: Mule elapsed, source response time, wall clock | response `muleElapsedMs`, `raas.run.metrics`, CSV |
