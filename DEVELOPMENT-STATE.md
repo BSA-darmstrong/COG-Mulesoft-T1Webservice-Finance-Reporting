@@ -361,6 +361,8 @@ No knowledge-repository edits, reharvesting or remote pushes are part of this ta
   rotation remain outstanding; personal T1 cookies are development-only.
 - **SEC-002: PostgreSQL connection lacks explicit verified TLS configuration.**
   Production authentication, networking and least-privilege acceptance remain open.
+  30 Nov 2026: operator confirmed PostgreSQL SSL is disabled on chasm:5433; finance_writer, powerbi_finance and dp_monitoring_writer connect over
+  non-TLS SCRAM-SHA-256 host rules restricted to 10.20.20.201/32. Accepted for internal development TEST only; not accepted for production.
 - **DATA-001: source completeness remains unproven**, especially zero-activity
   jobs; do not deactivate missing records or turn missing balance rows into zero.
 - **DATA-002: Phase 1 thresholds are safety floors, not reconciliation.** Retry
