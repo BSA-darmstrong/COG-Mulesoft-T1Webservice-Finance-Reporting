@@ -17,11 +17,11 @@ password as masked input, keeps them in process-scoped environment variables onl
 chat, files or Git.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .	ools\Run-RaasReconciliation.ps1
+powershell -ExecutionPolicy Bypass -File .\tools\Run-RaasReconciliation.ps1
 # prompts: RaaS URL, TEST session cookie, PostgreSQL password for powerbi_finance (defaults: chasm:5433 finance_reporting)
 ```
 
-Parameters: -RaasUrl, -PgHost, -PgPort, -PgDatabase, -PgUser, -Environment (TEST), -OutDir (default tmpaas-reconciliation), -CommitmentMap (JSON file
+Parameters: -RaasUrl, -PgHost, -PgPort, -PgDatabase, -PgUser, -Environment (TEST), -OutDir (default tmp/raas-reconciliation), -CommitmentMap (JSON file
 {"RAAS_FIELD": "SnapshotKey"} for explicit commitment mappings). Reports (recon-<timestamp>.md/.json) contain financial samples; the tool refuses an
 output folder inside a git work tree unless git ignores it. Result 0 = exact, 1 = differences, 2 = could not run (incl. RaaS error envelopes).
 
