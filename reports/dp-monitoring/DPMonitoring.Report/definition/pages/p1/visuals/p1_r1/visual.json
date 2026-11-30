@@ -1,0 +1,60 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json",
+  "name": "p1_r1",
+  "position": {
+    "x": 226,
+    "y": 150,
+    "z": 0,
+    "height": 86,
+    "width": 198,
+    "tabOrder": 0
+  },
+  "visual": {
+    "visualType": "card",
+    "drillFilterOtherVisuals": true,
+    "query": {
+      "queryState": {
+        "Values": {
+          "projections": [
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_summary"
+                    }
+                  },
+                  "Property": "P95 Runtime (s)"
+                }
+              },
+              "queryRef": "v_summary.P95 Runtime (s)",
+              "nativeQueryRef": "P95 Runtime (s)"
+            }
+          ]
+        }
+      }
+    },
+    "visualContainerObjects": {
+      "title": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "text": {
+              "expr": {
+                "Literal": {
+                  "Value": "'P95 runtime (s)'"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

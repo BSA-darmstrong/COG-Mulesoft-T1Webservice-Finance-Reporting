@@ -1,0 +1,96 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json",
+  "name": "p2_bar2",
+  "position": {
+    "x": 856,
+    "y": 154,
+    "z": 0,
+    "height": 260,
+    "width": 408,
+    "tabOrder": 0
+  },
+  "visual": {
+    "visualType": "clusteredBarChart",
+    "drillFilterOtherVisuals": true,
+    "query": {
+      "queryState": {
+        "Category": {
+          "projections": [
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "server_name"
+                }
+              },
+              "queryRef": "v_job_failures.server_name",
+              "nativeQueryRef": "server_name"
+            }
+          ]
+        },
+        "Y": {
+          "projections": [
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "F Failures"
+                }
+              },
+              "queryRef": "v_job_failures.F Failures",
+              "nativeQueryRef": "F Failures"
+            }
+          ]
+        }
+      },
+      "sortDefinition": {
+        "sort": [
+          {
+            "field": {
+              "Measure": {
+                "Expression": {
+                  "SourceRef": {
+                    "Entity": "v_job_failures"
+                  }
+                },
+                "Property": "F Failures"
+              }
+            },
+            "direction": "Descending"
+          }
+        ],
+        "isDefaultSort": true
+      }
+    },
+    "visualContainerObjects": {
+      "title": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "text": {
+              "expr": {
+                "Literal": {
+                  "Value": "'F failures by server'"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

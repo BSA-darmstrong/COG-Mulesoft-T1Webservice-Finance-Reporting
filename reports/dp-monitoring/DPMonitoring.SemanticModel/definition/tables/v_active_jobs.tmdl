@@ -1,0 +1,154 @@
+table v_active_jobs
+
+	measure 'Active Jobs' = COUNTROWS(v_active_jobs)
+		formatString: #,0
+
+	measure 'Submitted (S)' = CALCULATE(COUNTROWS(v_active_jobs), v_active_jobs[job_status_code] = "S")
+		formatString: #,0
+
+	measure 'In Progress (I)' = CALCULATE(COUNTROWS(v_active_jobs), v_active_jobs[job_status_code] = "I")
+		formatString: #,0
+
+	measure 'Future Scheduled' = CALCULATE(COUNTROWS(v_active_jobs), v_active_jobs[schedule_state] = "FUTURE_SCHEDULED")
+		formatString: #,0
+
+	measure 'Candidate Stale (overdue submitted)' = CALCULATE(COUNTROWS(v_active_jobs), v_active_jobs[schedule_state] = "OVERDUE_SUBMITTED")
+		formatString: #,0
+
+	measure 'Max Overdue (min)' = MAX(v_active_jobs[overdue_minutes])
+		formatString: #,0.0
+
+	measure 'Longest Elapsed Run (min)' = MAX(v_active_jobs[Elapsed Since Start (min)])
+		formatString: #,0.0
+
+	column data_label
+		dataType: string
+		summarizeBy: none
+		sourceColumn: data_label
+
+	column source_environment
+		dataType: string
+		summarizeBy: none
+		sourceColumn: source_environment
+
+	column imported_at
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: imported_at
+
+	column snapshot_reference_time
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: snapshot_reference_time
+
+	column snapshot_reference_basis
+		dataType: string
+		summarizeBy: none
+		sourceColumn: snapshot_reference_basis
+
+	column snapshot_age_minutes
+		dataType: double
+		formatString: #,0.0
+		summarizeBy: none
+		sourceColumn: snapshot_age_minutes
+
+	column job_nbr
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: job_nbr
+
+	column job_status_code
+		dataType: string
+		summarizeBy: none
+		sourceColumn: job_status_code
+
+	column status_label
+		dataType: string
+		summarizeBy: none
+		sourceColumn: status_label
+
+	column job_description
+		dataType: string
+		summarizeBy: none
+		sourceColumn: job_description
+
+	column job_type
+		dataType: string
+		summarizeBy: none
+		sourceColumn: job_type
+
+	column queue_name
+		dataType: string
+		summarizeBy: none
+		sourceColumn: queue_name
+
+	column server_name
+		dataType: string
+		summarizeBy: none
+		sourceColumn: server_name
+
+	column priority_level
+		dataType: string
+		summarizeBy: none
+		sourceColumn: priority_level
+
+	column hold_ind
+		dataType: string
+		summarizeBy: none
+		sourceColumn: hold_ind
+
+	column created_ts
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: created_ts
+
+	column delay_start_ts
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: delay_start_ts
+
+	column start_ts
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: start_ts
+
+	column schedule_state
+		dataType: string
+		summarizeBy: none
+		sourceColumn: schedule_state
+
+	column overdue_minutes
+		dataType: double
+		formatString: #,0.0
+		summarizeBy: none
+		sourceColumn: overdue_minutes
+
+	column age_minutes_at_snapshot
+		dataType: double
+		formatString: #,0.0
+		summarizeBy: none
+		sourceColumn: age_minutes_at_snapshot
+
+	column 'Elapsed Since Start (min)' = IF(ISBLANK(v_active_jobs[start_ts]), BLANK(), DATEDIFF(v_active_jobs[start_ts], v_active_jobs[snapshot_reference_time], SECOND) / 60)
+		dataType: double
+		formatString: #,0.0
+		summarizeBy: none
+
+	partition v_active_jobs = m
+		mode: import
+		source =
+				let
+				    Source = PostgreSQL.Database(ServerName, DatabaseName, [CreateNavigationProperties = false]),
+				    View = Source{[Schema = "dp_monitoring", Item = "v_active_jobs"]}[Data],
+				    Dropped = Table.RemoveColumns(View, {"batch_id", "time_quality_flags"}, MissingField.Ignore),
+				    Typed = Table.TransformColumnTypes(Dropped, {{"data_label", type text}, {"source_environment", type text}, {"snapshot_reference_basis", type text}, {"snapshot_age_minutes", type number}, {"job_nbr", Int64.Type}, {"job_status_code", type text}, {"status_label", type text}, {"job_description", type text}, {"job_type", type text}, {"queue_name", type text}, {"server_name", type text}, {"priority_level", type text}, {"hold_ind", type text}, {"schedule_state", type text}, {"overdue_minutes", type number}, {"age_minutes_at_snapshot", type number}}),
+				    Times = Table.TransformColumns(Typed, {{"imported_at", each DateTime.From(DateTimeZone.RemoveZone(DateTimeZone.SwitchZone(DateTimeZone.From(_), 8))), type datetime}, {"snapshot_reference_time", each DateTime.From(_), type datetime}, {"created_ts", each DateTime.From(_), type datetime}, {"delay_start_ts", each DateTime.From(_), type datetime}, {"start_ts", each DateTime.From(_), type datetime}}),
+				    Labelled = Table.ReplaceValue(Times, null, "(not recorded)", Replacer.ReplaceValue, {"server_name"})
+				in
+				    Labelled

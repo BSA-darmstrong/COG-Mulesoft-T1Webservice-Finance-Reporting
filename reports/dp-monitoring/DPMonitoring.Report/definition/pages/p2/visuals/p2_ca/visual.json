@@ -1,0 +1,60 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json",
+  "name": "p2_ca",
+  "position": {
+    "x": 328,
+    "y": 56,
+    "z": 0,
+    "height": 86,
+    "width": 300,
+    "tabOrder": 0
+  },
+  "visual": {
+    "visualType": "card",
+    "drillFilterOtherVisuals": true,
+    "query": {
+      "queryState": {
+        "Values": {
+          "projections": [
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "CA Count"
+                }
+              },
+              "queryRef": "v_job_failures.CA Count",
+              "nativeQueryRef": "CA Count"
+            }
+          ]
+        }
+      }
+    },
+    "visualContainerObjects": {
+      "title": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "text": {
+              "expr": {
+                "Literal": {
+                  "Value": "'CA (reported separately)'"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

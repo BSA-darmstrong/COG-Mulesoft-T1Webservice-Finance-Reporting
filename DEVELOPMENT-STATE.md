@@ -62,6 +62,10 @@ Power BI prototype, not production.
 - Offline validation: FINISHED 3,198 rows (C 2,097 / F 1,100 / CA 1), OUTSTANDING 108 (S 98 all future-scheduled, I 10); JOBNBR unique, DPJOBRID non-unique, no time-quality flags. Inferred references 17:37:44 / 17:46:45 (Perth, assumed).
 - Open: administrator applies V005 + password + pg_hba; live load, row-count reconciliation and view queries not yet run; Power BI grant verification pending. No Finance object touched.
 
+### DP monitoring Power BI report (30 Nov 2026): preliminary PBIP authored; NOT yet opened in Desktop
+- `reports/dp-monitoring/DPMonitoring.pbip` (PBIR + TMDL, Import mode on the five `dp_monitoring.v_*` views, credentials not stored; see its README). Pages: DP Overview, Failure Analysis, Outstanding Jobs. Existing Finance reports untouched; not published.
+- Structural validation only: JSON well-formed, 76 visual field bindings resolve to model columns/measures, model columns match V005 view definitions. Desktop open/refresh NOT performed (needs operator sign-in as `powerbi_finance`); schema versions (report 3.0.0, page 2.0.0, visualContainer 2.0.0, pbir 4.0, TMDL compat 1567) unverified against the installed Desktop.
+
 ### Cursor-retention fix history (ledger flow)
 
 | Commit | Change | Live TEST outcome |

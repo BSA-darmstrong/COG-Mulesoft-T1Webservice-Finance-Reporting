@@ -1,0 +1,14 @@
+model Model
+	culture: en-AU
+	defaultPowerBIDataSourceVersion: powerBI_V3
+	discourageImplicitMeasures
+	sourceQueryCulture: en-AU
+
+ref table v_summary
+ref table v_hourly_throughput
+ref table v_queue_performance
+ref table v_job_failures
+ref table v_active_jobs
+
+ref expression ServerName
+ref expression DatabaseName

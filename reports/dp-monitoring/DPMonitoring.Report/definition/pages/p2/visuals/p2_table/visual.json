@@ -1,0 +1,218 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json",
+  "name": "p2_table",
+  "position": {
+    "x": 16,
+    "y": 426,
+    "z": 0,
+    "height": 282,
+    "width": 1248,
+    "tabOrder": 0
+  },
+  "visual": {
+    "visualType": "tableEx",
+    "drillFilterOtherVisuals": true,
+    "query": {
+      "queryState": {
+        "Values": {
+          "projections": [
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "failure_category"
+                }
+              },
+              "queryRef": "v_job_failures.failure_category",
+              "nativeQueryRef": "failure_category"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "job_nbr"
+                }
+              },
+              "queryRef": "v_job_failures.job_nbr",
+              "nativeQueryRef": "job_nbr"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "job_description"
+                }
+              },
+              "queryRef": "v_job_failures.job_description",
+              "nativeQueryRef": "job_description"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "job_type"
+                }
+              },
+              "queryRef": "v_job_failures.job_type",
+              "nativeQueryRef": "job_type"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "queue_name"
+                }
+              },
+              "queryRef": "v_job_failures.queue_name",
+              "nativeQueryRef": "queue_name"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "server_name"
+                }
+              },
+              "queryRef": "v_job_failures.server_name",
+              "nativeQueryRef": "server_name"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "created_ts"
+                }
+              },
+              "queryRef": "v_job_failures.created_ts",
+              "nativeQueryRef": "created_ts"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "start_ts"
+                }
+              },
+              "queryRef": "v_job_failures.start_ts",
+              "nativeQueryRef": "start_ts"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "end_ts"
+                }
+              },
+              "queryRef": "v_job_failures.end_ts",
+              "nativeQueryRef": "end_ts"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "execution_duration_seconds"
+                }
+              },
+              "queryRef": "v_job_failures.execution_duration_seconds",
+              "nativeQueryRef": "execution_duration_seconds"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "run_count"
+                }
+              },
+              "queryRef": "v_job_failures.run_count",
+              "nativeQueryRef": "run_count"
+            }
+          ]
+        }
+      },
+      "sortDefinition": {
+        "sort": [
+          {
+            "field": {
+              "Column": {
+                "Expression": {
+                  "SourceRef": {
+                    "Entity": "v_job_failures"
+                  }
+                },
+                "Property": "end_ts"
+              }
+            },
+            "direction": "Descending"
+          }
+        ],
+        "isDefaultSort": true
+      }
+    },
+    "visualContainerObjects": {
+      "title": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "text": {
+              "expr": {
+                "Literal": {
+                  "Value": "'Failed and CA jobs (detail)'"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

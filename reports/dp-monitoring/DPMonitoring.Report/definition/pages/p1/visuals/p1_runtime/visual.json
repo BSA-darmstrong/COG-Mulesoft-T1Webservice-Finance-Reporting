@@ -1,0 +1,148 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json",
+  "name": "p1_runtime",
+  "position": {
+    "x": 788,
+    "y": 244,
+    "z": 0,
+    "height": 464,
+    "width": 476,
+    "tabOrder": 0
+  },
+  "visual": {
+    "visualType": "tableEx",
+    "drillFilterOtherVisuals": true,
+    "query": {
+      "queryState": {
+        "Values": {
+          "projections": [
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_queue_performance"
+                    }
+                  },
+                  "Property": "queue_name"
+                }
+              },
+              "queryRef": "v_queue_performance.queue_name",
+              "nativeQueryRef": "queue_name"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_queue_performance"
+                    }
+                  },
+                  "Property": "job_type"
+                }
+              },
+              "queryRef": "v_queue_performance.job_type",
+              "nativeQueryRef": "job_type"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_queue_performance"
+                    }
+                  },
+                  "Property": "Queue Jobs (Finished)"
+                }
+              },
+              "queryRef": "v_queue_performance.Queue Jobs (Finished)",
+              "nativeQueryRef": "Queue Jobs (Finished)"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_queue_performance"
+                    }
+                  },
+                  "Property": "Queue Avg Runtime (s)"
+                }
+              },
+              "queryRef": "v_queue_performance.Queue Avg Runtime (s)",
+              "nativeQueryRef": "Queue Avg Runtime (s)"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_queue_performance"
+                    }
+                  },
+                  "Property": "Queue P95 Runtime (s)"
+                }
+              },
+              "queryRef": "v_queue_performance.Queue P95 Runtime (s)",
+              "nativeQueryRef": "Queue P95 Runtime (s)"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_queue_performance"
+                    }
+                  },
+                  "Property": "Queue Avg Start Delay (s)"
+                }
+              },
+              "queryRef": "v_queue_performance.Queue Avg Start Delay (s)",
+              "nativeQueryRef": "Queue Avg Start Delay (s)"
+            }
+          ]
+        }
+      },
+      "sortDefinition": {
+        "sort": [
+          {
+            "field": {
+              "Measure": {
+                "Expression": {
+                  "SourceRef": {
+                    "Entity": "v_queue_performance"
+                  }
+                },
+                "Property": "Queue Jobs (Finished)"
+              }
+            },
+            "direction": "Descending"
+          }
+        ],
+        "isDefaultSort": true
+      }
+    },
+    "visualContainerObjects": {
+      "title": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "text": {
+              "expr": {
+                "Literal": {
+                  "Value": "'Runtime statistics by queue and job type (finished)'"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

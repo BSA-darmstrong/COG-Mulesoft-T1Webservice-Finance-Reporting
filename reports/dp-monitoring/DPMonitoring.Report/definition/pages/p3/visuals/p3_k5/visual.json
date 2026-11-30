@@ -1,0 +1,60 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json",
+  "name": "p3_k5",
+  "position": {
+    "x": 1066,
+    "y": 110,
+    "z": 0,
+    "height": 80,
+    "width": 198,
+    "tabOrder": 0
+  },
+  "visual": {
+    "visualType": "card",
+    "drillFilterOtherVisuals": true,
+    "query": {
+      "queryState": {
+        "Values": {
+          "projections": [
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "Max Overdue (min)"
+                }
+              },
+              "queryRef": "v_active_jobs.Max Overdue (min)",
+              "nativeQueryRef": "Max Overdue (min)"
+            }
+          ]
+        }
+      }
+    },
+    "visualContainerObjects": {
+      "title": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "text": {
+              "expr": {
+                "Literal": {
+                  "Value": "'Max overdue (min)'"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

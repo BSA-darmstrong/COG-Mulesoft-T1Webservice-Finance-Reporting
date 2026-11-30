@@ -1,0 +1,128 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json",
+  "name": "p1_hourly",
+  "position": {
+    "x": 16,
+    "y": 244,
+    "z": 0,
+    "height": 464,
+    "width": 760,
+    "tabOrder": 0
+  },
+  "visual": {
+    "visualType": "lineClusteredColumnComboChart",
+    "drillFilterOtherVisuals": true,
+    "query": {
+      "queryState": {
+        "Category": {
+          "projections": [
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_hourly_throughput"
+                    }
+                  },
+                  "Property": "hour_label"
+                }
+              },
+              "queryRef": "v_hourly_throughput.hour_label",
+              "nativeQueryRef": "hour_label"
+            }
+          ]
+        },
+        "Y": {
+          "projections": [
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_hourly_throughput"
+                    }
+                  },
+                  "Property": "Hourly Successful (C)"
+                }
+              },
+              "queryRef": "v_hourly_throughput.Hourly Successful (C)",
+              "nativeQueryRef": "Hourly Successful (C)"
+            },
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_hourly_throughput"
+                    }
+                  },
+                  "Property": "Hourly Failed (F)"
+                }
+              },
+              "queryRef": "v_hourly_throughput.Hourly Failed (F)",
+              "nativeQueryRef": "Hourly Failed (F)"
+            }
+          ]
+        },
+        "Y2": {
+          "projections": [
+            {
+              "field": {
+                "Measure": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_hourly_throughput"
+                    }
+                  },
+                  "Property": "Hourly Avg Runtime (s)"
+                }
+              },
+              "queryRef": "v_hourly_throughput.Hourly Avg Runtime (s)",
+              "nativeQueryRef": "Hourly Avg Runtime (s)"
+            }
+          ]
+        }
+      },
+      "sortDefinition": {
+        "sort": [
+          {
+            "field": {
+              "Column": {
+                "Expression": {
+                  "SourceRef": {
+                    "Entity": "v_hourly_throughput"
+                  }
+                },
+                "Property": "hour_label"
+              }
+            },
+            "direction": "Ascending"
+          }
+        ],
+        "isDefaultSort": true
+      }
+    },
+    "visualContainerObjects": {
+      "title": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "text": {
+              "expr": {
+                "Literal": {
+                  "Value": "'Hourly throughput: successful vs failed (by completion hour)'"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

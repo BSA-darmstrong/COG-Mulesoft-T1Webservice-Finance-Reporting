@@ -1,0 +1,60 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json",
+  "name": "p2_slicer",
+  "position": {
+    "x": 640,
+    "y": 56,
+    "z": 0,
+    "height": 86,
+    "width": 624,
+    "tabOrder": 0
+  },
+  "visual": {
+    "visualType": "slicer",
+    "drillFilterOtherVisuals": true,
+    "query": {
+      "queryState": {
+        "Values": {
+          "projections": [
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_job_failures"
+                    }
+                  },
+                  "Property": "failure_category"
+                }
+              },
+              "queryRef": "v_job_failures.failure_category",
+              "nativeQueryRef": "failure_category"
+            }
+          ]
+        }
+      }
+    },
+    "visualContainerObjects": {
+      "title": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "text": {
+              "expr": {
+                "Literal": {
+                  "Value": "'Category filter (F = confirmed failure; CA separate)'"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

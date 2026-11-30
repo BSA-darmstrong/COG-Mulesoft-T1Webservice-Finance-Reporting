@@ -1,0 +1,132 @@
+table v_queue_performance
+
+	measure 'Queue Jobs (Finished)' = CALCULATE(SUM(v_queue_performance[job_count]), v_queue_performance[snapshot_kind] = "FINISHED")
+		formatString: #,0
+
+	measure 'Queue Failed (F)' = CALCULATE(SUM(v_queue_performance[failed_count]), v_queue_performance[snapshot_kind] = "FINISHED")
+		formatString: #,0
+
+	measure 'Queue Avg Runtime (s)' = CALCULATE(MAX(v_queue_performance[avg_duration_seconds]), v_queue_performance[snapshot_kind] = "FINISHED")
+		formatString: #,0.0
+
+	measure 'Queue P95 Runtime (s)' = CALCULATE(MAX(v_queue_performance[p95_duration_seconds]), v_queue_performance[snapshot_kind] = "FINISHED")
+		formatString: #,0.0
+
+	measure 'Queue Avg Start Delay (s)' = CALCULATE(MAX(v_queue_performance[avg_start_delay_seconds]), v_queue_performance[snapshot_kind] = "FINISHED")
+		formatString: #,0.0
+
+	measure 'Queue Outstanding' = CALCULATE(SUM(v_queue_performance[outstanding_count]), v_queue_performance[snapshot_kind] = "OUTSTANDING")
+		formatString: #,0
+
+	column snapshot_kind
+		dataType: string
+		summarizeBy: none
+		sourceColumn: snapshot_kind
+
+	column data_label
+		dataType: string
+		summarizeBy: none
+		sourceColumn: data_label
+
+	column source_environment
+		dataType: string
+		summarizeBy: none
+		sourceColumn: source_environment
+
+	column imported_at
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: imported_at
+
+	column snapshot_reference_time
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: snapshot_reference_time
+
+	column snapshot_reference_basis
+		dataType: string
+		summarizeBy: none
+		sourceColumn: snapshot_reference_basis
+
+	column assign_to_type
+		dataType: string
+		summarizeBy: none
+		sourceColumn: assign_to_type
+
+	column queue_name
+		dataType: string
+		summarizeBy: none
+		sourceColumn: queue_name
+
+	column job_type
+		dataType: string
+		summarizeBy: none
+		sourceColumn: job_type
+
+	column job_count
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: job_count
+
+	column completed_count
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: completed_count
+
+	column failed_count
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: failed_count
+
+	column outstanding_count
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: outstanding_count
+
+	column server_unassigned_count
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: server_unassigned_count
+
+	column avg_duration_seconds
+		dataType: double
+		formatString: #,0.0
+		summarizeBy: none
+		sourceColumn: avg_duration_seconds
+
+	column p95_duration_seconds
+		dataType: double
+		formatString: #,0.0
+		summarizeBy: none
+		sourceColumn: p95_duration_seconds
+
+	column avg_start_delay_seconds
+		dataType: double
+		formatString: #,0.0
+		summarizeBy: none
+		sourceColumn: avg_start_delay_seconds
+
+	column max_start_delay_seconds
+		dataType: double
+		formatString: #,0.0
+		summarizeBy: none
+		sourceColumn: max_start_delay_seconds
+
+	partition v_queue_performance = m
+		mode: import
+		source =
+				let
+				    Source = PostgreSQL.Database(ServerName, DatabaseName, [CreateNavigationProperties = false]),
+				    View = Source{[Schema = "dp_monitoring", Item = "v_queue_performance"]}[Data],
+				    Dropped = Table.RemoveColumns(View, {"batch_id", "time_quality_flags"}, MissingField.Ignore),
+				    Typed = Table.TransformColumnTypes(Dropped, {{"snapshot_kind", type text}, {"data_label", type text}, {"source_environment", type text}, {"snapshot_reference_basis", type text}, {"assign_to_type", type text}, {"queue_name", type text}, {"job_type", type text}, {"job_count", Int64.Type}, {"completed_count", Int64.Type}, {"failed_count", Int64.Type}, {"outstanding_count", Int64.Type}, {"server_unassigned_count", Int64.Type}, {"avg_duration_seconds", type number}, {"p95_duration_seconds", type number}, {"avg_start_delay_seconds", type number}, {"max_start_delay_seconds", type number}}),
+				    Times = Table.TransformColumns(Typed, {{"imported_at", each DateTime.From(DateTimeZone.RemoveZone(DateTimeZone.SwitchZone(DateTimeZone.From(_), 8))), type datetime}, {"snapshot_reference_time", each DateTime.From(_), type datetime}})
+				in
+				    Times

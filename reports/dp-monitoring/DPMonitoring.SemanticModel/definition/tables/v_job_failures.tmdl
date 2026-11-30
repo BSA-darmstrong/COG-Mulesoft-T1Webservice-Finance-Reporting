@@ -1,0 +1,133 @@
+table v_job_failures
+
+	measure 'F Failures' = CALCULATE(COUNTROWS(v_job_failures), v_job_failures[failure_category] = "FAILED")
+		formatString: #,0
+
+	measure 'CA Count' = CALCULATE(COUNTROWS(v_job_failures), v_job_failures[failure_category] = "CANCELLED_CA")
+		formatString: #,0
+
+	measure 'Avg Failed Runtime (s)' = CALCULATE(AVERAGE(v_job_failures[execution_duration_seconds]), v_job_failures[failure_category] = "FAILED")
+		formatString: #,0.0
+
+	column data_label
+		dataType: string
+		summarizeBy: none
+		sourceColumn: data_label
+
+	column source_environment
+		dataType: string
+		summarizeBy: none
+		sourceColumn: source_environment
+
+	column imported_at
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: imported_at
+
+	column snapshot_reference_time
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: snapshot_reference_time
+
+	column snapshot_reference_basis
+		dataType: string
+		summarizeBy: none
+		sourceColumn: snapshot_reference_basis
+
+	column failure_category
+		dataType: string
+		summarizeBy: none
+		sourceColumn: failure_category
+
+	column job_nbr
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: job_nbr
+
+	column job_status_code
+		dataType: string
+		summarizeBy: none
+		sourceColumn: job_status_code
+
+	column job_description
+		dataType: string
+		summarizeBy: none
+		sourceColumn: job_description
+
+	column job_type
+		dataType: string
+		summarizeBy: none
+		sourceColumn: job_type
+
+	column queue_name
+		dataType: string
+		summarizeBy: none
+		sourceColumn: queue_name
+
+	column server_name
+		dataType: string
+		summarizeBy: none
+		sourceColumn: server_name
+
+	column priority_level
+		dataType: string
+		summarizeBy: none
+		sourceColumn: priority_level
+
+	column run_count
+		dataType: int64
+		formatString: 0
+		summarizeBy: none
+		sourceColumn: run_count
+
+	column created_ts
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: created_ts
+
+	column delay_start_ts
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: delay_start_ts
+
+	column start_ts
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: start_ts
+
+	column end_ts
+		dataType: dateTime
+		formatString: yyyy-mm-dd hh:nn:ss
+		summarizeBy: none
+		sourceColumn: end_ts
+
+	column execution_duration_seconds
+		dataType: double
+		formatString: #,0.0
+		summarizeBy: none
+		sourceColumn: execution_duration_seconds
+
+	column scheduled_start_delay_seconds
+		dataType: double
+		formatString: #,0.0
+		summarizeBy: none
+		sourceColumn: scheduled_start_delay_seconds
+
+	partition v_job_failures = m
+		mode: import
+		source =
+				let
+				    Source = PostgreSQL.Database(ServerName, DatabaseName, [CreateNavigationProperties = false]),
+				    View = Source{[Schema = "dp_monitoring", Item = "v_job_failures"]}[Data],
+				    Dropped = Table.RemoveColumns(View, {"batch_id", "time_quality_flags"}, MissingField.Ignore),
+				    Typed = Table.TransformColumnTypes(Dropped, {{"data_label", type text}, {"source_environment", type text}, {"snapshot_reference_basis", type text}, {"failure_category", type text}, {"job_nbr", Int64.Type}, {"job_status_code", type text}, {"job_description", type text}, {"job_type", type text}, {"queue_name", type text}, {"server_name", type text}, {"priority_level", type text}, {"run_count", Int64.Type}, {"execution_duration_seconds", type number}, {"scheduled_start_delay_seconds", type number}}),
+				    Times = Table.TransformColumns(Typed, {{"imported_at", each DateTime.From(DateTimeZone.RemoveZone(DateTimeZone.SwitchZone(DateTimeZone.From(_), 8))), type datetime}, {"snapshot_reference_time", each DateTime.From(_), type datetime}, {"created_ts", each DateTime.From(_), type datetime}, {"delay_start_ts", each DateTime.From(_), type datetime}, {"start_ts", each DateTime.From(_), type datetime}, {"end_ts", each DateTime.From(_), type datetime}}),
+				    Labelled = Table.ReplaceValue(Times, null, "(not recorded)", Replacer.ReplaceValue, {"server_name"})
+				in
+				    Labelled

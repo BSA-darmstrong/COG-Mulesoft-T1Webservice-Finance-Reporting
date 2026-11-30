@@ -1,0 +1,232 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json",
+  "name": "p3_table",
+  "position": {
+    "x": 16,
+    "y": 446,
+    "z": 0,
+    "height": 262,
+    "width": 1248,
+    "tabOrder": 0
+  },
+  "visual": {
+    "visualType": "tableEx",
+    "drillFilterOtherVisuals": true,
+    "query": {
+      "queryState": {
+        "Values": {
+          "projections": [
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "job_nbr"
+                }
+              },
+              "queryRef": "v_active_jobs.job_nbr",
+              "nativeQueryRef": "job_nbr"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "status_label"
+                }
+              },
+              "queryRef": "v_active_jobs.status_label",
+              "nativeQueryRef": "status_label"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "schedule_state"
+                }
+              },
+              "queryRef": "v_active_jobs.schedule_state",
+              "nativeQueryRef": "schedule_state"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "job_description"
+                }
+              },
+              "queryRef": "v_active_jobs.job_description",
+              "nativeQueryRef": "job_description"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "job_type"
+                }
+              },
+              "queryRef": "v_active_jobs.job_type",
+              "nativeQueryRef": "job_type"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "queue_name"
+                }
+              },
+              "queryRef": "v_active_jobs.queue_name",
+              "nativeQueryRef": "queue_name"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "server_name"
+                }
+              },
+              "queryRef": "v_active_jobs.server_name",
+              "nativeQueryRef": "server_name"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "created_ts"
+                }
+              },
+              "queryRef": "v_active_jobs.created_ts",
+              "nativeQueryRef": "created_ts"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "delay_start_ts"
+                }
+              },
+              "queryRef": "v_active_jobs.delay_start_ts",
+              "nativeQueryRef": "delay_start_ts"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "start_ts"
+                }
+              },
+              "queryRef": "v_active_jobs.start_ts",
+              "nativeQueryRef": "start_ts"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "overdue_minutes"
+                }
+              },
+              "queryRef": "v_active_jobs.overdue_minutes",
+              "nativeQueryRef": "overdue_minutes"
+            },
+            {
+              "field": {
+                "Column": {
+                  "Expression": {
+                    "SourceRef": {
+                      "Entity": "v_active_jobs"
+                    }
+                  },
+                  "Property": "Elapsed Since Start (min)"
+                }
+              },
+              "queryRef": "v_active_jobs.Elapsed Since Start (min)",
+              "nativeQueryRef": "Elapsed Since Start (min)"
+            }
+          ]
+        }
+      },
+      "sortDefinition": {
+        "sort": [
+          {
+            "field": {
+              "Column": {
+                "Expression": {
+                  "SourceRef": {
+                    "Entity": "v_active_jobs"
+                  }
+                },
+                "Property": "overdue_minutes"
+              }
+            },
+            "direction": "Descending"
+          }
+        ],
+        "isDefaultSort": true
+      }
+    },
+    "visualContainerObjects": {
+      "title": [
+        {
+          "properties": {
+            "show": {
+              "expr": {
+                "Literal": {
+                  "Value": "true"
+                }
+              }
+            },
+            "text": {
+              "expr": {
+                "Literal": {
+                  "Value": "'Outstanding jobs (scheduled start, overdue and elapsed minutes)'"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
