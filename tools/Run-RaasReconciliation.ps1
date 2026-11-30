@@ -1,0 +1,70 @@
+<#
+.SYNOPSIS
+  Operator-run live RaaS vs PostgreSQL snapshot reconciliation (TEST). Read-only on both sides.
+
+.DESCRIPTION
+  Prompts for the TEST session cookie and the existing PostgreSQL READER password as masked input, places them in
+  environment variables for this process only, runs tools\raas_reconcile.py, then removes them. Nothing is written to
+  disk, to Git or to the command line. The report goes to an ignored folder (default tmp\raas-reconciliation) and
+  contains financial samples: do not commit or share it casually.
+
+  The cookie is a TEMPORARY development mechanism. Authentication lives only in SessionCookieAuth in the Python tool;
+  replacing it (when a dedicated integration identity exists) does not change this procedure's reconciliation steps.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\tools\Run-RaasReconciliation.ps1
+#>
+[CmdletBinding()]
+param(
+    [string]$RaasUrl,
+    [string]$PgHost = 'chasm',
+    [int]$PgPort = 5433,
+    [string]$PgDatabase = 'finance_reporting',
+    [string]$PgUser = 'powerbi_finance',
+    [string]$Environment = 'TEST',
+    [string]$OutDir = 'tmp\raas-reconciliation',
+    [string]$CommitmentMap
+)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent $PSScriptRoot
+Set-Location $repo
+
+function ConvertFrom-Secure([System.Security.SecureString]$s) {
+    [System.Net.NetworkCredential]::new('', $s).Password
+}
+
+if (-not $RaasUrl) {
+    $RaasUrl = Read-Host 'RaaS URL (https://<TEST host>/Api/RaaS/v1/COGFinanceLedgerExtractionTest?pageSize=250000&page=1)'
+}
+if ($RaasUrl -notmatch '^https://') { throw 'RaaS URL must be https://' }
+
+# 1. Offline checks first: the tool must pass its own tests before touching anything live.
+python -B -m unittest tests.test_raas_reconcile
+if ($LASTEXITCODE -ne 0) { throw 'Offline tests failed; not running live.' }
+
+$cookie = $null; $pw = $null
+try {
+    # 2. Secrets: masked prompts, process-scoped environment only.
+    $env:T1_SESSION_COOKIE = ConvertFrom-Secure (Read-Host 'TEST session cookie (Cookie header value)' -AsSecureString)
+    if (-not $env:T1_SESSION_COOKIE) { throw 'No cookie supplied.' }
+    $env:PGPASSWORD = ConvertFrom-Secure (Read-Host ('PostgreSQL password for {0} (reader)' -f $PgUser) -AsSecureString)
+    $env:PGHOST = $PgHost; $env:PGPORT = "$PgPort"; $env:PGDATABASE = $PgDatabase; $env:PGUSER = $PgUser
+
+    # 3. Live reconciliation (writes recon-<timestamp>.md/.json under $OutDir).
+    $argsList = @('tools\raas_reconcile.py', '--env', $Environment, '--out', $OutDir, '--raas-url', $RaasUrl)
+    if ($CommitmentMap) { $argsList += @('--commitment-map', $CommitmentMap) }
+    python -B @argsList
+    $code = $LASTEXITCODE
+    Write-Host ""
+    switch ($code) {
+        0 { Write-Host 'Result 0: every comparison exact.' }
+        1 { Write-Host 'Result 1: differences found. Read the report; the classification is a heuristic.' }
+        default { Write-Host ('Result {0}: reconciliation could not run (see message above).' -f $code) }
+    }
+    Write-Host "Report folder: $(Resolve-Path $OutDir -ErrorAction SilentlyContinue)"
+}
+finally {
+    # 4. Always clear secrets from this process.
+    Remove-Item Env:\T1_SESSION_COOKIE, Env:\PGPASSWORD -ErrorAction SilentlyContinue
+    Remove-Item Env:\PGHOST, Env:\PGPORT, Env:\PGDATABASE, Env:\PGUSER -ErrorAction SilentlyContinue
+}

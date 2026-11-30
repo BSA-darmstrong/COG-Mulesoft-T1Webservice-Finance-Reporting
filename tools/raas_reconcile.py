@@ -4,30 +4,33 @@
 Read-only on both sides. Standard library only. Does not touch the Mule application, the database
 schema, published snapshots or Power BI.
 
+Structure (authentication is deliberately isolated):
+  * Authentication  -- SessionCookieAuth only. TEMPORARY development mechanism. Anything with a
+                       headers() method can replace it; extraction/reconciliation never see the cookie.
+  * Extraction      -- fetch_raas(url, auth, ...), parse_raas(text): strict response-contract validation.
+  * Reconciliation  -- pure functions over parsed rows (no I/O).
+
 Inputs
-  RaaS   live GET using the TEST session cookie from env T1_SESSION_COOKIE (never a CLI argument,
-         never logged or written to the report), or --raas-file (saved Postman/JSON response).
-  Postgres  `psql` (no driver needed) reading finance.v_ledger_current inside a READ ONLY
-         transaction. Connection comes from the standard PG* environment (PGHOST, PGPORT,
-         PGDATABASE, PGUSER, PGPASSWORD) -- use the reader login (powerbi_finance / finance_reader).
-         Or --snapshot-csv (a CSV with the same columns) for offline use.
+  RaaS      live GET (auth from env T1_SESSION_COOKIE) or --raas-file (saved JSON response).
+  Postgres  `psql` reading finance.v_ledger_current in a READ ONLY transaction; connection from the standard
+            PG* environment (use the reader login). Or --snapshot-csv for offline use.
 
-Usage
-  set T1_SESSION_COOKIE=...            (session cookie header value, TEST only)
-  python tools/raas_reconcile.py --raas-url "https://<host>/Api/RaaS/v1/COGFinanceLedgerExtractionTest?pageSize=250000&page=1" --env TEST --out tmp/recon
-
-Exit code: 0 = every comparison exact; 1 = differences found; 2 = could not run.
+Exit code: 0 = every comparison exact; 1 = differences found; 2 = could not run (including RaaS error envelopes).
 """
 import argparse
 import csv
+import gzip
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
+import zlib
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, getcontext
@@ -37,12 +40,34 @@ getcontext().prec = 50  # far beyond any ledger amount; all arithmetic is Decima
 SNAPSHOT_SQL = """\
 SELECT run_id, generation_number, source_environment, extraction_started_at, published_at,
        ledger_role, ledger_name, account_number_internal, source_period, period_sequence_number,
-       balance, debit, credit, balance2, debit2, credit2, units1, units2
+       balance, debit, credit, balance2, debit2, credit2, units1, units2,
+       (SELECT jsonb_object_agg(k, v) FROM jsonb_each(account_source_values) AS e(k, v)
+         WHERE k ILIKE '%commit%') AS account_commitments,
+       (SELECT jsonb_object_agg(k, v) FROM jsonb_each(period_source_values) AS e(k, v)
+         WHERE k ILIKE '%commit%') AS period_commitments
 FROM finance.v_ledger_current
 WHERE source_environment = {env}
 ORDER BY ledger_name, account_number_internal, period_sequence_number"""
 
 SAMPLE = 10
+
+# Exact API field names, truncated ones included, as exposed by the Data Model (Default Display).
+CORE_FIELDS = ("LEDGERNAME", "INTERNALACCOUNT", "ACCOUNTSHORTDESCRIPTION", "PERIOD", "AMOUNT", "UNITS")
+COMMITMENT_FIELDS = ("CONTRACTCOMMITMENTAMOUNT1", "RECEIVEDPURCHASEORDERCOMMITMEN", "EXPENSECOMMITMENTAMOUNT1",
+                     "PURCHASEORDERCOMMITMENTAMOUNT1", "PURCHASEREQUISITIONCOMMITMENTA", "REVENUECOMMITMENTAMOUNT1")
+EXPECTED_FIELDS = CORE_FIELDS + COMMITMENT_FIELDS
+# Configured in the Data Model but they cause database execution errors; they must stay excluded.
+# Reported if they ever appear (matched on normalised name).
+KNOWN_FAILING_FIELDS = ("COMMITMENTAMOUNT1TOTAL", "EXPENSECOMMITMENTAMOUNT1TOTAL", "TRAVELANDEXPENSECOMMITMENTAMOUNT1")
+
+
+class RaasError(Exception):
+    """RaaS returned an error envelope (Messages without DataSet, e.g. CPM0014) or violated the contract."""
+
+    def __init__(self, message, codes=(), messages=None):
+        super().__init__(message)
+        self.codes = list(codes)
+        self.messages = messages or []
 
 
 def dec(value):
@@ -57,27 +82,83 @@ def dec(value):
         raise ValueError("Not a decimal: %r" % (value,))
 
 
-# ---------------------------------------------------------------- loading
+def norm(name):
+    return re.sub(r"[^a-z0-9]", "", str(name).lower())
+
+
+# ---------------------------------------------------------------- authentication (TEMPORARY, replaceable)
+class SessionCookieAuth:
+    """Temporary development authentication: a TEST browser-session Cookie header from the environment.
+
+    To replace it, provide any object with `headers() -> dict` and pass it to fetch_raas. Nothing else in this
+    module depends on how authentication is done, and the value is never logged, returned or written to a report.
+    """
+    ENV = "T1_SESSION_COOKIE"
+    description = "session cookie (temporary development mechanism)"
+
+    def __init__(self, value):
+        self._value = value
+
+    @classmethod
+    def from_environment(cls):
+        v = os.environ.get(cls.ENV, "")
+        if not v:
+            raise RaasError("Environment variable %s is not set" % cls.ENV)
+        return cls(v)
+
+    def headers(self):
+        return {"Cookie": self._value}
+
+    def __repr__(self):
+        return "SessionCookieAuth(<redacted>)"
+
+
+# ---------------------------------------------------------------- extraction
+def _message_text(m):
+    if isinstance(m, dict):
+        return " ".join(str(v) for v in m.values() if isinstance(v, (str, int, Decimal)))
+    return str(m)
+
+
 def parse_raas(text):
-    """Return (records, total_declared, envelope_keys). Tolerates the envelope shape: finds the list of objects."""
-    body = json.loads(text, parse_float=Decimal, parse_int=Decimal)
-    total, keys, records = None, [], None
-    if isinstance(body, list):
-        records = body
-    elif isinstance(body, dict):
-        keys = sorted(body.keys())
-        for k, v in body.items():
-            if k.lower() in ("totalrecordcount", "totalrecords", "total"):
-                total = int(v)
-        for k, v in body.items():
-            if isinstance(v, list) and (not v or isinstance(v[0], dict)):
-                records = v
-                break
-    if records is None:
-        raise ValueError("No record list found in RaaS response; envelope keys: %s" % keys)
-    rows = []
-    for r in records:
+    """Validate the envelope {DataSet, TotalRecordCount, Key, Messages} and return a result dict.
+
+    Messages without DataSet (e.g. CPM0014) raise RaasError with codes and message text (server diagnostics only).
+    """
+    try:
+        body = json.loads(text, parse_float=Decimal, parse_int=Decimal)
+    except ValueError as e:
+        raise RaasError("Response is not valid JSON: %s" % e)
+    if not isinstance(body, dict):
+        raise RaasError("Response is not a JSON object (got %s)" % type(body).__name__)
+    msgs = body.get("Messages")
+    msg_list = msgs if isinstance(msgs, list) else ([] if msgs is None else [msgs])
+    msg_text = [_message_text(m)[:300] for m in msg_list]
+    codes = sorted({c for t in msg_text for c in re.findall(r"\b[A-Z]{3}\d{4}\b", t)})
+    if "DataSet" not in body:
+        detail = "; codes %s" % codes if codes else ""
+        detail += "; messages: %s" % msg_text if msg_text else "; envelope keys: %s" % sorted(body)
+        raise RaasError("No DataSet in response" + detail, codes, msg_text)
+    if not isinstance(body["DataSet"], list):
+        raise RaasError("DataSet is not an array", codes, msg_text)
+    issues = []
+    total = body.get("TotalRecordCount")
+    if isinstance(total, Decimal) and total == total.to_integral_value():
+        total = int(total)
+    else:
+        issues.append("TotalRecordCount missing or not an integer: %r" % (total,))
+        total = None
+    if not isinstance(body.get("Key"), str):
+        issues.append("Key missing or not a string")
+    if not isinstance(msgs, list):
+        issues.append("Messages missing or not an array")
+    rows, present, bad = [], Counter(), 0
+    for r in body["DataSet"]:
+        if not isinstance(r, dict):
+            bad += 1
+            continue
         u = {str(k).upper(): v for k, v in r.items()}
+        present.update(u.keys())
         rows.append({
             "ledger": None if u.get("LEDGERNAME") is None else str(u["LEDGERNAME"]).strip(),
             "account": None if u.get("INTERNALACCOUNT") is None else str(u["INTERNALACCOUNT"]).strip(),
@@ -85,16 +166,49 @@ def parse_raas(text):
             "period": None if u.get("PERIOD") is None else str(u["PERIOD"]).strip(),
             "amount": dec(u.get("AMOUNT")),
             "units": dec(u.get("UNITS")),
+            # exact API names; an absent field stays absent (never zero-filled)
+            "commitments": {f: dec(u.get(f)) for f in COMMITMENT_FIELDS if f in u},
         })
-    return rows, total, keys
+    n = len(rows)
+    if bad:
+        issues.append("%d non-object rows in DataSet" % bad)
+    coverage = {
+        "present_in_all_rows": [f for f in EXPECTED_FIELDS if n and present.get(f) == n],
+        "missing_or_partial": {f: "%d/%d" % (present.get(f, 0), n) for f in EXPECTED_FIELDS if present.get(f, 0) != n},
+        "unexpected_fields": sorted(k for k in present if k not in EXPECTED_FIELDS),
+        "known_failing_fields_present": [k for k in present if norm(k) in {norm(x) for x in KNOWN_FAILING_FIELDS}],
+    }
+    return {"rows": rows, "total": total, "messages": msg_text, "codes": codes,
+            "contract_issues": issues, "field_coverage": coverage}
 
 
-def fetch_raas(url, cookie, timeout):
-    req = urllib.request.Request(url, headers={"Cookie": cookie, "Accept": "application/json"}, method="GET")
+def fetch_raas(url, auth, timeout):
+    """GET the RaaS service. Returns (text, elapsed_ms, payload_meta). HTTP error bodies are returned too, because
+    RaaS error envelopes carry Messages. Compression is decoded here and reported."""
+    headers = {"Accept": "application/json", "Accept-Encoding": "gzip, deflate"}
+    headers.update(auth.headers())
+    req = urllib.request.Request(url, headers=headers, method="GET")
     t0 = time.perf_counter()
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read()
-    return raw.decode("utf-8-sig"), (time.perf_counter() - t0) * 1000.0
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw, hdr, status = resp.read(), resp.headers, resp.status
+    except urllib.error.HTTPError as e:
+        raw, hdr, status = e.read(), e.headers, e.code
+    ms = (time.perf_counter() - t0) * 1000.0
+    enc = (hdr.get("Content-Encoding") or "identity").lower()
+    if enc == "gzip":
+        data = gzip.decompress(raw)
+    elif enc == "deflate":
+        try:
+            data = zlib.decompress(raw)
+        except zlib.error:
+            data = zlib.decompress(raw, -zlib.MAX_WBITS)
+    else:
+        data = raw
+    meta = {"http_status": status, "content_encoding": enc, "content_type": hdr.get("Content-Type"),
+            "content_length_header": hdr.get("Content-Length"), "wire_bytes": len(raw), "decoded_bytes": len(data),
+            "decoded_to_wire_ratio": round(len(data) / len(raw), 2) if raw else None}
+    return data.decode("utf-8-sig"), ms, meta
 
 
 def find_psql(explicit):
@@ -128,6 +242,13 @@ def fetch_snapshot(psql, env_name):
     return r.stdout, (time.perf_counter() - t0) * 1000.0
 
 
+def _json_obj(text):
+    if not text:
+        return {}
+    d = json.loads(text, parse_float=Decimal, parse_int=Decimal)
+    return {k: (v if isinstance(v, Decimal) else (None if v is None else str(v))) for k, v in d.items()}
+
+
 def parse_snapshot(csv_text):
     out = []
     for row in csv.DictReader(io.StringIO(csv_text)):
@@ -140,17 +261,18 @@ def parse_snapshot(csv_text):
             "balance": dec(row["balance"]), "debit": dec(row["debit"]), "credit": dec(row["credit"]),
             "balance2": dec(row["balance2"]), "debit2": dec(row["debit2"]), "credit2": dec(row["credit2"]),
             "units1": dec(row["units1"]), "units2": dec(row["units2"]),
+            "account_commitments": _json_obj(row.get("account_commitments")),
+            "period_commitments": _json_obj(row.get("period_commitments")),
         })
     return out
 
 
-# ---------------------------------------------------------------- analysis
+# ---------------------------------------------------------------- reconciliation (pure)
 def count_by(rows, key):
     return dict(sorted(Counter(r[key] for r in rows).items(), key=lambda kv: str(kv[0])))
 
 
 def keyed(rows, ledger_of, period_of):
-    """key -> list of rows (a list so duplicates are visible)."""
     d = defaultdict(list)
     for r in rows:
         d[(ledger_of(r), r["account"], period_of(r))].append(r)
@@ -158,11 +280,10 @@ def keyed(rows, ledger_of, period_of):
 
 
 def map_ledgers(raas, snap):
-    """RaaS LEDGERNAME vs snapshot ledger_name. Exact case-insensitive match; anything else is reported, not guessed."""
     s_names = {r["ledger"] for r in snap}
-    mapping, unmapped = {}, []
     lower = {n.lower(): n for n in s_names}
-    for name in sorted({r["ledger"] for r in raas}):
+    mapping, unmapped = {}, []
+    for name in sorted({r["ledger"] for r in raas}, key=str):
         if name in s_names:
             mapping[name] = name
         elif name and name.lower() in lower:
@@ -173,131 +294,219 @@ def map_ledgers(raas, snap):
 
 
 def choose_period_basis(raas, snap, ledger_map):
-    """Pick which snapshot column PERIOD corresponds to, by measured key overlap (not assumed)."""
     best = None
+    overlap = {}
     for basis in ("source_period", "period_seq"):
         s_keys = {(r["ledger"], r["account"], r[basis]) for r in snap}
         hit = sum(1 for r in raas if (ledger_map.get(r["ledger"], r["ledger"]), r["account"], r["period"]) in s_keys)
-        if best is None or hit > best[1]:
-            best = (basis, hit)
-    return best[0], {b: None for b in ("source_period", "period_seq")} | {best[0]: best[1]}
+        overlap[basis] = hit
+        if best is None or hit > overlap[best]:
+            best = basis
+    return best, overlap
 
 
-def amount_hypotheses(pairs, snap_by_account_period):
-    """Which snapshot quantity does RaaS AMOUNT equal? pairs = [(raas_row, snap_row)] for matched keys.
+HYPOTHESES = ("balance", "balance2", "debit_minus_credit", "movement_vs_prev_balance", "cumulative_sum_of_amount")
 
-    H_balance   AMOUNT == balance                 (cumulative balance, as stored)
-    H_movement  AMOUNT == balance - prev balance  (RaaS is period movement; snapshot cumulative)
-    H_cumulative cumsum(AMOUNT) == balance        (same statement from the other side)
-    H_net       AMOUNT == debit - credit
-    H_balance2  AMOUNT == balance2
-    Each is scored by exact-equality count over the rows it can be evaluated on.
+
+def amount_hypotheses(pairs):
+    """Score each hypothesis for what AMOUNT is, by exact Decimal equality, with residuals.
+
+    A hypothesis' rate says how often it matched, nothing more; residual_* describe the rows it did not match.
     """
-    score = {k: [0, 0] for k in ("balance", "balance2", "debit_minus_credit", "movement_vs_prev_balance",
-                                 "cumulative_sum_of_amount")}
+    st = {k: {"exact": 0, "evaluated": 0, "residual_net": Decimal(0), "residual_max_abs": Decimal(0)} for k in HYPOTHESES}
+
+    def note(name, amount, expected):
+        s = st[name]
+        s["evaluated"] += 1
+        if amount == expected:
+            s["exact"] += 1
+        else:
+            diff = amount - expected
+            s["residual_net"] += diff
+            s["residual_max_abs"] = max(s["residual_max_abs"], abs(diff))
+
     for rr, sr in pairs:
-        a = rr["amount"]
-        for name, val in (("balance", sr["balance"]), ("balance2", sr["balance2"]),
-                          ("debit_minus_credit", sr["debit"] - sr["credit"])):
-            score[name][1] += 1
-            score[name][0] += (a == val)
-    # sequence-aware hypotheses, per (ledger, account), ordered by period sequence
+        note("balance", rr["amount"], sr["balance"])
+        note("balance2", rr["amount"], sr["balance2"])
+        note("debit_minus_credit", rr["amount"], sr["debit"] - sr["credit"])
     by_acct = defaultdict(list)
     for rr, sr in pairs:
         by_acct[(sr["ledger"], sr["account"])].append((int(sr["period_seq"]), rr["amount"], sr["balance"]))
     for seq in by_acct.values():
-        seq.sort()
-        prev_bal, running = None, Decimal(0)
+        seq.sort(key=lambda t: t[0])
+        prev, running = None, Decimal(0)
         for _, amt, bal in seq:
             running += amt
-            score["cumulative_sum_of_amount"][1] += 1
-            score["cumulative_sum_of_amount"][0] += (running == bal)
-            if prev_bal is not None:
-                score["movement_vs_prev_balance"][1] += 1
-                score["movement_vs_prev_balance"][0] += (amt == bal - prev_bal)
-            prev_bal = bal
-    return {k: {"exact": v[0], "evaluated": v[1], "ratio": (v[0] / v[1]) if v[1] else None} for k, v in score.items()}
+            note("cumulative_sum_of_amount", running, bal)
+            if prev is not None:
+                note("movement_vs_prev_balance", amt, bal - prev)
+            prev = bal
+    out = {}
+    for k, v in st.items():
+        out[k] = {"exact": v["exact"], "evaluated": v["evaluated"],
+                  "match_rate": None if not v["evaluated"] else str(round(Decimal(v["exact"]) / v["evaluated"], 6)),
+                  "residual_rows": v["evaluated"] - v["exact"],
+                  "residual_net": str(v["residual_net"]), "residual_max_abs": str(v["residual_max_abs"])}
+    return out
 
 
-def reconcile(raas, snap, raas_total=None, snap_meta=None):
+def _distinct(values):
+    return {v for v in values if v is not None}
+
+
+def commitment_report(raas, snap, ledger_map, pairs, mapping_override=None):
+    """Commitments are account-level values repeated per period. They are never summed across periods, and the six
+    categories are never assumed to add up to the original total; the sum comparison is reported as an observation."""
+    rep = {"note": "Account-level values repeat across periods; no cross-period summation. Observations only."}
+    by_acct = defaultdict(lambda: defaultdict(list))
+    for r in raas:
+        for f, v in r["commitments"].items():
+            by_acct[(ledger_map.get(r["ledger"], r["ledger"]), r["account"])][f].append(v)
+    fields = [f for f in COMMITMENT_FIELDS if any(f in r["commitments"] for r in raas[:1000]) or
+              any(f in r["commitments"] for r in raas)]
+    cons, acct_val = {}, defaultdict(dict)
+    for f in fields:
+        inconsistent, nonzero, nulls, sample = 0, 0, 0, []
+        for acct, d in by_acct.items():
+            vals = d.get(f, [])
+            nulls += sum(1 for v in vals if v is None)
+            dv = _distinct(vals)
+            if len(dv) > 1:
+                inconsistent += 1
+                if len(sample) < SAMPLE:
+                    sample.append({"account": list(acct), "distinct_values": sorted(str(x) for x in dv)[:5]})
+            elif dv:
+                acct_val[acct][f] = next(iter(dv))
+            if any(v for v in dv):
+                nonzero += 1
+        cons[f] = {"accounts": len(by_acct), "accounts_inconsistent_across_periods": inconsistent,
+                   "accounts_with_nonzero_value": nonzero, "null_values": nulls, "inconsistent_sample": sample}
+    rep["consistency_by_field"] = cons
+
+    # snapshot side: which commitment-like keys exist at all
+    acc_keys = Counter(k for r in snap for k in r["account_commitments"])
+    per_keys = Counter(k for r in snap for k in r["period_commitments"])
+    rep["snapshot_commitment_keys"] = {"account_level": dict(acc_keys), "period_level": dict(per_keys)}
+    all_keys = set(acc_keys) | set(per_keys)
+    mapping, status = {}, {}
+    override = mapping_override or {}
+    for f in fields:
+        if f in override:
+            mapping[f], status[f] = override[f], "explicit"
+            continue
+        cands = [k for k in all_keys if norm(k) == norm(f)]
+        if len(cands) == 1:
+            mapping[f], status[f] = cands[0], "auto-exact-name"
+        else:
+            status[f] = "ambiguous" if cands else "unavailable"
+    rep["mapping_status"] = status
+
+    # account-level snapshot values (consistent per account)
+    s_acct = defaultdict(lambda: defaultdict(set))
+    for r in snap:
+        for k, v in r["account_commitments"].items():
+            s_acct[(r["ledger"], r["account"])][k].add(v)
+    comp = {}
+    for f, key in mapping.items():
+        if key in acc_keys:
+            ex = mm = skip = 0
+            net, sample = Decimal(0), []
+            for acct, vals in acct_val.items():
+                sv = s_acct.get(acct, {}).get(key)
+                if f not in vals or not sv or len(sv) != 1 or not isinstance(next(iter(sv)), Decimal):
+                    skip += 1
+                    continue
+                d = vals[f] - next(iter(sv))
+                if d == 0:
+                    ex += 1
+                else:
+                    mm += 1
+                    net += d
+                    if len(sample) < SAMPLE:
+                        sample.append({"account": list(acct), "raas": str(vals[f]), "snapshot": str(next(iter(sv)))})
+            comp[f] = {"snapshot_key": key, "grain": "account", "exact": ex, "mismatched": mm,
+                       "not_comparable": skip, "residual_net": str(net), "sample": sample}
+        elif key in per_keys:
+            ex = mm = 0
+            for rr, sr in pairs:
+                a, b = rr["commitments"].get(f), sr["period_commitments"].get(key)
+                if isinstance(b, Decimal) and a is not None:
+                    ex += (a == b)
+                    mm += (a != b)
+            comp[f] = {"snapshot_key": key, "grain": "period", "exact": ex, "mismatched": mm}
+    rep["category_comparison"] = comp
+
+    # observation only: do the six categories sum to the snapshot's total (if a total key exists)? not assumed
+    totals = [k for k in acc_keys if norm(k) in ("commitmenttotal", "totalcommitment")]
+    if totals and len(fields) == len(COMMITMENT_FIELDS):
+        key, eq, ne, skip = totals[0], 0, 0, 0
+        for acct, vals in acct_val.items():
+            sv = s_acct.get(acct, {}).get(key)
+            if len(vals) != len(COMMITMENT_FIELDS) or not sv or len(sv) != 1 or not isinstance(next(iter(sv)), Decimal):
+                skip += 1
+                continue
+            if sum(vals.values(), Decimal(0)) == next(iter(sv)):
+                eq += 1
+            else:
+                ne += 1
+        rep["sum_of_six_vs_snapshot_total"] = {"snapshot_key": key, "equal": eq, "not_equal": ne, "not_comparable": skip,
+                                              "interpretation": "observation only; equality is not assumed"}
+    else:
+        rep["sum_of_six_vs_snapshot_total"] = {"available": False, "reason": "no snapshot total key or categories absent"}
+    rep["raas_total_commitment_counterpart"] = "none: the three Total/Travel fields are excluded (database execution errors)"
+    return rep
+
+
+def reconcile(raas, snap, raas_total=None, snap_meta=None, commitment_map=None):
     rep = {"counts": {}, "identity": {}, "amount": {}, "units": {}, "differences": {}, "verdict": {}}
-    rep["counts"]["raas_records"] = len(raas)
-    rep["counts"]["raas_declared_total"] = raas_total
-    rep["counts"]["raas_total_matches_records"] = None if raas_total is None else raas_total == len(raas)
-    rep["counts"]["snapshot_records"] = len(snap)
-    rep["counts"]["raas_by_ledger"] = count_by(raas, "ledger")
-    rep["counts"]["snapshot_by_ledger"] = count_by(snap, "ledger")
-
+    rep["counts"].update({"raas_records": len(raas), "raas_declared_total": raas_total,
+                          "raas_total_matches_records": None if raas_total is None else raas_total == len(raas),
+                          "snapshot_records": len(snap), "raas_by_ledger": count_by(raas, "ledger"),
+                          "snapshot_by_ledger": count_by(snap, "ledger")})
     ledger_map, unmapped = map_ledgers(raas, snap)
-    rep["identity"]["ledger_name_mapping"] = ledger_map
-    rep["identity"]["unmapped_raas_ledgers"] = unmapped
     basis, overlap = choose_period_basis(raas, snap, ledger_map)
-    rep["identity"]["period_basis_snapshot_column"] = basis
-    rep["identity"]["key_overlap_by_basis"] = overlap
-
+    rep["identity"].update({"ledger_name_mapping": ledger_map, "unmapped_raas_ledgers": unmapped,
+                            "period_basis_snapshot_column": basis, "key_overlap_by_basis": overlap})
     rk = keyed(raas, lambda r: ledger_map.get(r["ledger"], r["ledger"]), lambda r: r["period"])
     sk = keyed(snap, lambda r: r["ledger"], lambda r: r[basis])
-    rep["identity"]["raas_distinct_keys"] = len(rk)
-    rep["identity"]["snapshot_distinct_keys"] = len(sk)
     dup_r = {k: v for k, v in rk.items() if len(v) > 1}
     dup_s = {k: v for k, v in sk.items() if len(v) > 1}
-    missing = sorted(set(sk) - set(rk))      # in snapshot, absent from RaaS
-    unexpected = sorted(set(rk) - set(sk))   # in RaaS, absent from snapshot
-    both = sorted(set(rk) & set(sk))
+    missing, unexpected, both = sorted(set(sk) - set(rk), key=str), sorted(set(rk) - set(sk), key=str), sorted(set(rk) & set(sk), key=str)
+    acc_r, acc_s = {(k[0], k[1]) for k in rk}, {(k[0], k[1]) for k in sk}
     rep["identity"].update({
+        "raas_distinct_keys": len(rk), "snapshot_distinct_keys": len(sk),
         "raas_duplicate_keys": len(dup_r), "snapshot_duplicate_keys": len(dup_s),
         "missing_from_raas": len(missing), "unexpected_in_raas": len(unexpected), "matched_keys": len(both),
-        "raas_duplicates_sample": [list(k) for k in sorted(dup_r)[:SAMPLE]],
-        "missing_sample": [list(k) for k in missing[:SAMPLE]],
-        "unexpected_sample": [list(k) for k in unexpected[:SAMPLE]],
-    })
-    acc_r = {(k[0], k[1]) for k in rk}
-    acc_s = {(k[0], k[1]) for k in sk}
-    rep["identity"]["accounts_only_in_snapshot"] = len(acc_s - acc_r)
-    rep["identity"]["accounts_only_in_raas"] = len(acc_r - acc_s)
-    rep["identity"]["missing_by_period"] = dict(sorted(Counter(k[2] for k in missing).items()))
-    rep["identity"]["unexpected_by_period"] = dict(sorted(Counter(k[2] for k in unexpected).items()))
-
-    # pair only unambiguous keys (exactly one row each side); duplicates are reported above, not silently collapsed
+        "raas_duplicates_sample": [list(k) for k in sorted(dup_r, key=str)[:SAMPLE]],
+        "missing_sample": [list(k) for k in missing[:SAMPLE]], "unexpected_sample": [list(k) for k in unexpected[:SAMPLE]],
+        "accounts_only_in_snapshot": len(acc_s - acc_r), "accounts_only_in_raas": len(acc_r - acc_s),
+        "missing_by_period": dict(sorted(Counter(k[2] for k in missing).items())),
+        "unexpected_by_period": dict(sorted(Counter(k[2] for k in unexpected).items()))})
+    # only unambiguous keys (one row per side) are paired; duplicates are reported, never silently collapsed
     pairs = [(rk[k][0], sk[k][0]) for k in both if len(rk[k]) == 1 and len(sk[k]) == 1]
-    rep["amount"]["pairs_evaluated"] = len(pairs)
-    hyp = amount_hypotheses(pairs, None) if pairs else {}
-    rep["amount"]["hypotheses"] = {k: {"exact": v["exact"], "evaluated": v["evaluated"],
-                                       "ratio": None if v["ratio"] is None else str(round(v["ratio"], 6))}
-                                   for k, v in hyp.items()}
-    direct = hyp.get("balance", {}).get("exact", 0)
-    rep["amount"]["direct_balance_exact"] = direct
-    # Semantics, judged on rows where movement and balance differ (otherwise all hypotheses tie)
-    best = max(hyp, key=lambda k: (hyp[k]["ratio"] or 0)) if hyp else None
-    rep["amount"]["best_fit"] = best
-
-    # Direct equality of AMOUNT to the best-fit quantity, with a decimal-safe difference list
-    diffs = []
-    for rr, sr in pairs:
-        if rr["amount"] != sr["balance"]:
-            diffs.append((rk_key(rr, ledger_map), rr["amount"], sr["balance"]))
-    rep["differences"]["amount_vs_balance_mismatches"] = len(diffs)
-    rep["differences"]["amount_vs_balance_net_difference"] = str(sum((d[1] - d[2] for d in diffs), Decimal(0)))
-    rep["differences"]["amount_vs_balance_sample"] = [
-        {"key": list(d[0]), "raas": str(d[1]), "snapshot": str(d[2]), "diff": str(d[1] - d[2])} for d in diffs[:SAMPLE]]
-    rep["differences"]["amount_mismatch_by_period"] = dict(sorted(Counter(d[0][2] for d in diffs).items()))
-    rep["differences"]["amount_mismatch_by_ledger"] = dict(sorted(Counter(d[0][0] for d in diffs).items()))
-    # sign/scale check: are mismatches systematic?
-    rep["differences"]["mismatch_pattern"] = {
-        "sign_flipped": sum(1 for d in diffs if d[1] == -d[2] and d[1] != 0),
-        "zero_on_one_side": sum(1 for d in diffs if d[1] == 0 or d[2] == 0),
-    }
-
-    # units: RaaS UNITS vs units1 / units2
+    hyp = amount_hypotheses(pairs) if pairs else {}
+    ranked = sorted(hyp, key=lambda k: (Decimal(hyp[k]["match_rate"] or 0), -HYPOTHESES.index(k)), reverse=True) if hyp else []
+    top = ranked[0] if ranked else None
+    rep["amount"].update({"pairs_evaluated": len(pairs), "hypotheses": hyp, "highest_ranked_hypothesis": top,
+                          "ranking_caveat": "Ranking by match rate is not verification. See equivalence status."})
+    diffs = [(rk_key(rr, ledger_map), rr["amount"], sr["balance"]) for rr, sr in pairs if rr["amount"] != sr["balance"]]
+    rep["differences"].update({
+        "amount_vs_balance_mismatches": len(diffs),
+        "amount_vs_balance_net_difference": str(sum((d[1] - d[2] for d in diffs), Decimal(0))),
+        "amount_vs_balance_sample": [{"key": list(d[0]), "raas": str(d[1]), "snapshot": str(d[2]), "diff": str(d[1] - d[2])}
+                                     for d in diffs[:SAMPLE]],
+        "amount_mismatch_by_period": dict(sorted(Counter(d[0][2] for d in diffs).items())),
+        "amount_mismatch_by_ledger": dict(sorted(Counter(d[0][0] for d in diffs).items())),
+        "mismatch_pattern": {"sign_flipped": sum(1 for d in diffs if d[1] == -d[2] and d[1] != 0),
+                             "zero_on_one_side": sum(1 for d in diffs if d[1] == 0 or d[2] == 0)}})
     u = {"units1": [0, 0], "units2": [0, 0]}
     for rr, sr in pairs:
-        if rr["units"] is None:
-            continue
-        for name in u:
-            u[name][1] += 1
-            u[name][0] += (rr["units"] == sr[name])
+        if rr["units"] is not None:
+            for name in u:
+                u[name][1] += 1
+                u[name][0] += (rr["units"] == sr[name])
     rep["units"] = {k: {"exact": v[0], "evaluated": v[1]} for k, v in u.items()}
-
+    rep["commitments"] = commitment_report(raas, snap, ledger_map, pairs, commitment_map)
     rep["verdict"] = verdict(rep, snap_meta)
     return rep
 
@@ -306,11 +515,24 @@ def rk_key(rr, ledger_map):
     return (ledger_map.get(rr["ledger"], rr["ledger"]), rr["account"], rr["period"])
 
 
+def equivalence(rep):
+    """EXACT_ON_EVALUATED_ROWS only when identities are clean AND the top hypothesis matched every row it could be
+    evaluated on. Even then it is a technical observation: not Finance verification, and says nothing about sign or meaning."""
+    i, a = rep["identity"], rep["amount"]
+    top = a.get("highest_ranked_hypothesis")
+    clean = not (i["missing_from_raas"] or i["unexpected_in_raas"] or i["raas_duplicate_keys"] or i["unmapped_raas_ledgers"])
+    h = a["hypotheses"].get(top) if top else None
+    exact = bool(h and h["evaluated"] and h["exact"] == h["evaluated"])
+    return {"status": "EXACT_ON_EVALUATED_ROWS" if (clean and exact) else "NOT_ESTABLISHED",
+            "hypothesis": top, "rows_evaluated": h["evaluated"] if h else 0,
+            "caveat": "Technical observation of exact equality on evaluated rows; not verified financial equivalence "
+                      "and not Finance sign-off."}
+
+
 def verdict(rep, snap_meta):
-    """Interface difference vs source-data change. Heuristic, stated as such; evidence listed, not asserted."""
+    """Interface difference vs source-data change. HEURISTIC; evidence is listed rather than asserted."""
     ident, diff, amt = rep["identity"], rep["differences"], rep["amount"]
     n = max(rep["counts"]["snapshot_records"], 1)
-    evidence, classification = [], "NO_DIFFERENCE"
     interface, drift = [], []
     if ident["unmapped_raas_ledgers"]:
         interface.append("RaaS ledger names not found in snapshot: %s" % ident["unmapped_raas_ledgers"])
@@ -318,64 +540,90 @@ def verdict(rep, snap_meta):
         interface.append("%d duplicate (ledger, account, period) keys in RaaS" % ident["raas_duplicate_keys"])
     if ident["snapshot_duplicate_keys"]:
         interface.append("%d duplicate keys in snapshot (should be impossible: primary key)" % ident["snapshot_duplicate_keys"])
-    mm = diff["amount_vs_balance_mismatches"]
-    best = amt.get("best_fit")
-    if mm and best and best != "balance":
-        interface.append("AMOUNT matches '%s' better than snapshot 'balance' (%s vs %s exact)" % (
-            best, amt["hypotheses"][best]["exact"], amt["direct_balance_exact"]))
+    mm, top = diff["amount_vs_balance_mismatches"], amt.get("highest_ranked_hypothesis")
+    if mm and top and top != "balance":
+        interface.append("AMOUNT ranks higher against '%s' than snapshot 'balance' (%s vs %s exact)" % (
+            top, amt["hypotheses"][top]["exact"], amt["hypotheses"]["balance"]["exact"]))
     if mm / n > 0.5:
         interface.append("%.1f%% of matched rows differ: systematic, not drift" % (100.0 * mm / n))
-    pat = diff["mismatch_pattern"]
-    if mm and pat["sign_flipped"] / mm > 0.5:
+    if mm and diff["mismatch_pattern"]["sign_flipped"] / mm > 0.5:
         interface.append("most mismatches are sign inversions")
     if ident["missing_from_raas"] or ident["unexpected_in_raas"]:
-        # whole-account appearance/disappearance is characteristic of source change (new/closed accounts)
         whole = ident["accounts_only_in_raas"] + ident["accounts_only_in_snapshot"]
-        (drift if whole else interface).append(
-            "%d snapshot keys missing, %d unexpected in RaaS (%d whole accounts one-sided)" % (
-                ident["missing_from_raas"], ident["unexpected_in_raas"], whole))
+        (drift if whole else interface).append("%d snapshot keys missing, %d unexpected in RaaS (%d whole accounts one-sided)" % (
+            ident["missing_from_raas"], ident["unexpected_in_raas"], whole))
     if mm and not interface:
         drift.append("%d isolated amount differences, no systematic pattern (periods: %s)" % (
             mm, list(diff["amount_mismatch_by_period"])[:6]))
-    if interface:
-        classification = "INTERFACE_DIFFERENCE_SUSPECTED"
-    elif drift:
-        classification = "SOURCE_DRIFT_CANDIDATE"
-    return {"classification": classification, "interface_evidence": interface, "drift_evidence": drift,
+    cls = "INTERFACE_DIFFERENCE_SUSPECTED" if interface else ("SOURCE_DRIFT_CANDIDATE" if drift else "NO_DIFFERENCE")
+    return {"classification": cls, "classification_is_heuristic": True, "interface_evidence": interface,
+            "drift_evidence": drift, "equivalence": equivalence(rep),
             "note": ("Classification is a heuristic. Only a fresh pipeline snapshot taken immediately before the RaaS call "
-                     "separates source change from interface difference definitively."),
-            "snapshot": snap_meta}
+                     "separates source change from interface difference definitively."), "snapshot": snap_meta}
 
 
 # ---------------------------------------------------------------- report
-def render_markdown(rep, timing):
-    c, i, a, d, v = rep["counts"], rep["identity"], rep["amount"], rep["differences"], rep["verdict"]
-    L = ["# RaaS vs PostgreSQL snapshot reconciliation", ""]
-    L += ["Generated %s. Read-only on both sides." % datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ"), ""]
-    L += ["**Classification: %s**" % v["classification"], ""]
+def render_markdown(rep, timing, payload=None, extraction=None):
+    c, i, a, d, v, cm = rep["counts"], rep["identity"], rep["amount"], rep["differences"], rep["verdict"], rep["commitments"]
+    eq = v["equivalence"]
+    L = ["# RaaS vs PostgreSQL snapshot reconciliation", "",
+         "Generated %s. Read-only on both sides. Contains financial samples: keep out of Git." %
+         datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ"), "",
+         "**Classification (heuristic): %s**" % v["classification"],
+         "**Equivalence status: %s** (%s on %s rows). %s" % (eq["status"], eq["hypothesis"], eq["rows_evaluated"], eq["caveat"]), ""]
     L += ["## Timing", ""] + ["- %s: %s" % (k, ("%.0f ms" % x) if x is not None else "n/a") for k, x in timing.items()] + [""]
+    if payload:
+        L += ["## Payload", ""] + ["- %s: %s" % kv for kv in payload.items()] + [""]
+    if extraction:
+        L += ["## Response contract", "", "- Contract issues: %s" % (extraction["contract_issues"] or "none"),
+              "- Messages: %s" % (extraction["messages"] or "none"),
+              "- Fields present in all rows: %s" % extraction["field_coverage"]["present_in_all_rows"],
+              "- Missing/partial: %s" % (extraction["field_coverage"]["missing_or_partial"] or "none"),
+              "- Unexpected fields: %s" % (extraction["field_coverage"]["unexpected_fields"] or "none"),
+              "- Known-failing fields present: %s" % (extraction["field_coverage"]["known_failing_fields_present"] or "none"), ""]
     L += ["## Counts", "", "- RaaS records %s (declared total %s, matches: %s)" % (
         c["raas_records"], c["raas_declared_total"], c["raas_total_matches_records"]),
-          "- Snapshot records %s" % c["snapshot_records"],
-          "- RaaS by ledger: %s" % c["raas_by_ledger"], "- Snapshot by ledger: %s" % c["snapshot_by_ledger"], ""]
-    L += ["## Identity", "",
-          "- Ledger mapping: %s; unmapped: %s" % (i["ledger_name_mapping"], i["unmapped_raas_ledgers"]),
+          "- Snapshot records %s" % c["snapshot_records"], "- RaaS by ledger: %s" % c["raas_by_ledger"],
+          "- Snapshot by ledger: %s" % c["snapshot_by_ledger"], ""]
+    L += ["## Identity", "", "- Ledger mapping: %s; unmapped: %s" % (i["ledger_name_mapping"], i["unmapped_raas_ledgers"]),
           "- PERIOD corresponds to snapshot `%s` (overlap %s)" % (i["period_basis_snapshot_column"], i["key_overlap_by_basis"]),
           "- Matched keys %s; missing from RaaS %s; unexpected in RaaS %s" % (
               i["matched_keys"], i["missing_from_raas"], i["unexpected_in_raas"]),
           "- Duplicate keys: RaaS %s, snapshot %s" % (i["raas_duplicate_keys"], i["snapshot_duplicate_keys"]),
           "- Accounts only in RaaS %s / only in snapshot %s" % (i["accounts_only_in_raas"], i["accounts_only_in_snapshot"]), ""]
-    L += ["## AMOUNT semantics (exact Decimal equality)", ""]
+    L += ["## AMOUNT hypotheses (exact Decimal equality; a rate is not verification)", ""]
     for k, h in a["hypotheses"].items():
-        L.append("- AMOUNT vs %s: %s / %s exact (%s)" % (k, h["exact"], h["evaluated"], h["ratio"]))
-    L += ["- Best fit: **%s**" % a["best_fit"], ""]
-    L += ["## Financial equivalence", "",
-          "- Direct AMOUNT = balance mismatches: %s; net difference %s" % (
-              d["amount_vs_balance_mismatches"], d["amount_vs_balance_net_difference"]),
-          "- Pattern: %s" % d["mismatch_pattern"], "- Units match: %s" % rep["units"], ""]
+        L.append("- %s: %s/%s exact (rate %s); residual rows %s, net %s, max abs %s" % (
+            k, h["exact"], h["evaluated"], h["match_rate"], h["residual_rows"], h["residual_net"], h["residual_max_abs"]))
+    L += ["- Highest ranked: %s. %s" % (a["highest_ranked_hypothesis"], a["ranking_caveat"]), ""]
+    L += ["## Direct AMOUNT vs balance", "", "- Mismatches %s; net difference %s; pattern %s; UNITS: %s" % (
+        d["amount_vs_balance_mismatches"], d["amount_vs_balance_net_difference"], d["mismatch_pattern"], rep["units"]), ""]
+    L += ["## Commitments", "", "- " + cm["note"], "- Snapshot commitment keys: %s" % cm["snapshot_commitment_keys"],
+          "- Mapping status: %s" % cm["mapping_status"]]
+    for f, x in cm["consistency_by_field"].items():
+        L.append("- %s: %s accounts, %s inconsistent across periods, %s non-zero, %s nulls" % (
+            f, x["accounts"], x["accounts_inconsistent_across_periods"], x["accounts_with_nonzero_value"], x["null_values"]))
+    for f, x in cm["category_comparison"].items():
+        L.append("- compare %s: %s" % (f, {k: x[k] for k in x if k != "sample"}))
+    L += ["- Sum of six vs snapshot total: %s" % cm["sum_of_six_vs_snapshot_total"], "- " + cm["raas_total_commitment_counterpart"], ""]
     L += ["## Evidence", ""] + ["- interface: " + e for e in v["interface_evidence"]] + \
          ["- drift: " + e for e in v["drift_evidence"]] + ["", v["note"], ""]
     return "\n".join(L)
+
+
+def _check_output_dir(out):
+    """Reports contain financial samples: refuse a location inside a git work tree unless git ignores it."""
+    absout = os.path.abspath(out)
+    probe = absout if os.path.isdir(absout) else os.path.dirname(absout)
+    os.makedirs(absout, exist_ok=True)
+    g = shutil.which("git")
+    if not g:
+        return
+    inside = subprocess.run([g, "-C", absout, "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True)
+    if inside.returncode == 0 and inside.stdout.strip() == "true":
+        ign = subprocess.run([g, "-C", absout, "check-ignore", "-q", absout], capture_output=True)
+        if ign.returncode != 0:
+            raise RuntimeError("Output directory %s is inside a git work tree and not ignored; choose an ignored path (e.g. tmp/)" % absout)
 
 
 def main(argv=None):
@@ -383,26 +631,30 @@ def main(argv=None):
     p.add_argument("--raas-url")
     p.add_argument("--raas-file", help="saved RaaS JSON response instead of a live call")
     p.add_argument("--snapshot-csv", help="snapshot CSV instead of reading PostgreSQL")
+    p.add_argument("--commitment-map", help="JSON {\"RAAS_FIELD\": \"SnapshotKey\"} explicit commitment mappings")
     p.add_argument("--env", default="TEST", help="source_environment in the snapshot (default TEST)")
     p.add_argument("--psql")
-    p.add_argument("--timeout", type=int, default=120)
+    p.add_argument("--timeout", type=int, default=180)
     p.add_argument("--out", default="tmp/raas-reconciliation")
     a = p.parse_args(argv)
-    timing = {}
+    timing, payload = {}, None
     try:
+        _check_output_dir(a.out)
+        cmap = None
+        if a.commitment_map:
+            with open(a.commitment_map, encoding="utf-8") as f:
+                cmap = json.load(f)
         if a.raas_file:
             with open(a.raas_file, encoding="utf-8-sig") as f:
                 raas_text = f.read()
-            timing["raas_extraction (file, not a source call)"] = None
         else:
-            cookie = os.environ.get("T1_SESSION_COOKIE", "")
-            if not a.raas_url or not cookie:
-                print("Need --raas-url and T1_SESSION_COOKIE (or --raas-file).", file=sys.stderr)
+            if not a.raas_url:
+                print("Need --raas-url (or --raas-file).", file=sys.stderr)
                 return 2
-            raas_text, ms = fetch_raas(a.raas_url, cookie, a.timeout)
+            raas_text, ms, payload = fetch_raas(a.raas_url, SessionCookieAuth.from_environment(), a.timeout)
             timing["raas_extraction"] = ms
         t0 = time.perf_counter()
-        raas, total, keys = parse_raas(raas_text)
+        ex = parse_raas(raas_text)  # RaasError (e.g. CPM0014) is reported by the handler below
         timing["raas_parse"] = (time.perf_counter() - t0) * 1000.0
         if a.snapshot_csv:
             with open(a.snapshot_csv, encoding="utf-8-sig", newline="") as f:
@@ -417,22 +669,24 @@ def main(argv=None):
         meta = {"run_id": snap[0]["run_id"], "generation": snap[0]["generation"],
                 "extraction_started_at": snap[0]["extracted_at"], "published_at": snap[0]["published_at"]}
         t0 = time.perf_counter()
-        rep = reconcile(raas, snap, total, meta)
+        rep = reconcile(ex["rows"], snap, ex["total"], meta, cmap)
         timing["reconciliation"] = (time.perf_counter() - t0) * 1000.0
+    except RaasError as e:
+        print("RaaS did not return a usable DataSet: %s" % e, file=sys.stderr)
+        return 2
     except Exception as e:  # noqa: BLE001 - CLI boundary; message only, never headers/cookies
         print("Reconciliation could not run: %s" % e, file=sys.stderr)
         return 2
-    rep["timing_ms"] = timing
-    os.makedirs(a.out, exist_ok=True)
+    rep["timing_ms"], rep["payload"] = timing, payload
+    rep["response_contract"] = {k: ex[k] for k in ("contract_issues", "messages", "codes", "field_coverage")}
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     with open(os.path.join(a.out, "recon-%s.json" % stamp), "w", encoding="utf-8") as f:
         json.dump(rep, f, indent=2, default=str)
-    md = render_markdown(rep, timing)
+    md = render_markdown(rep, timing, payload, ex)
     with open(os.path.join(a.out, "recon-%s.md" % stamp), "w", encoding="utf-8") as f:
         f.write(md)
     print(md)
-    clean = (rep["verdict"]["classification"] == "NO_DIFFERENCE")
-    return 0 if clean else 1
+    return 0 if (rep["verdict"]["classification"] == "NO_DIFFERENCE" and not ex["contract_issues"]) else 1
 
 
 if __name__ == "__main__":

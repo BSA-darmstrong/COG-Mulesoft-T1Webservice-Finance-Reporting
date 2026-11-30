@@ -1,6 +1,6 @@
 # RaaS vs PostgreSQL snapshot reconciliation
 
-Status (30 Nov 2026): **utility built and offline-tested; the live reconciliation has NOT been run.** This session had no TEST session
+Status (30 Nov 2026): **utility (v2: response contract, 12 fields, commitments, payload, operator script) offline-tested; the live reconciliation has NOT been run.** This session had no TEST session
 cookie and no database login, so no live figures appear here. Run the command below and paste the generated report into this file.
 
 ## Candidate under test
@@ -10,18 +10,23 @@ ledgers 27JLACT and 27JLBUDA; commitments off). Operator-observed in Postman: 20
 Fields: LEDGERNAME, INTERNALACCOUNT, ACCOUNTSHORTDESCRIPTION, PERIOD, AMOUNT, UNITS. The snapshot to compare is published generation 3
 (206,639 rows). Candidate only: not an approved replacement for the preserved ListAccountsByLedgerName + PeriodBalancesByLedgerName baseline.
 
-## Run it
+## Run it (operator)
+
+From the repository root in PowerShell. The script runs the offline tests first, prompts for the TEST session cookie and the existing reader
+password as masked input, keeps them in process-scoped environment variables only, and removes them afterwards. Do not paste credentials into
+chat, files or Git.
 
 ```powershell
-$env:T1_SESSION_COOKIE = '<TEST session cookie value>'     # never a CLI argument; never written to the report
-$env:PGHOST='chasm'; $env:PGPORT='5433'; $env:PGDATABASE='finance_reporting'
-$env:PGUSER='powerbi_finance'; $env:PGPASSWORD='<reader password>'   # reader login only; the tool needs SELECT on finance.v_ledger_current
-python tools/raas_reconcile.py --env TEST --out tmp/recon `
-  --raas-url "https://<T1 host>/Api/RaaS/v1/COGFinanceLedgerExtractionTest?pageSize=250000&page=1"
+powershell -ExecutionPolicy Bypass -File .	ools\Run-RaasReconciliation.ps1
+# prompts: RaaS URL, TEST session cookie, PostgreSQL password for powerbi_finance (defaults: chasm:5433 finance_reporting)
 ```
 
-Offline alternatives: `--raas-file saved.json` (Postman "Save response") and `--snapshot-csv`. Exit 0 = exact; 1 = differences; 2 = could not run.
-Outputs `recon-<timestamp>.md/.json` under `--out` (`tmp/` is git-ignored).
+Parameters: -RaasUrl, -PgHost, -PgPort, -PgDatabase, -PgUser, -Environment (TEST), -OutDir (default tmpaas-reconciliation), -CommitmentMap (JSON file
+{"RAAS_FIELD": "SnapshotKey"} for explicit commitment mappings). Reports (recon-<timestamp>.md/.json) contain financial samples; the tool refuses an
+output folder inside a git work tree unless git ignores it. Result 0 = exact, 1 = differences, 2 = could not run (incl. RaaS error envelopes).
+
+**Authentication is temporary and isolated.** Only SessionCookieAuth in the tool knows about the cookie; fetch_raas accepts any object with
+headers(). When a dedicated TEST integration identity exists, replace that one class. No other authentication is implemented.
 
 ## What it does
 
@@ -32,10 +37,34 @@ Outputs `recon-<timestamp>.md/.json` under `--out` (`tmp/` is git-ignored).
   is *measured by key overlap*, not assumed. Ledger names are matched exactly (case-insensitive); unmapped names are reported, never guessed.
 - **Counts by ledger; duplicate, missing and unexpected keys** (samples listed); whole accounts present on one side only are counted separately.
 - **AMOUNT semantics** is tested, not asserted. Exact-equality scores for: AMOUNT = `balance`; = `balance2`; = `debit - credit`;
-  AMOUNT = balance minus previous period balance (movement); running sum of AMOUNT = `balance` (cumulative). Highest exact ratio wins.
+  AMOUNT = balance minus previous period balance (movement); running sum of AMOUNT = `balance` (cumulative). Each hypothesis reports its match rate and residual rows, net and maximum absolute residual. The highest rate is only a ranking: the report's
+  equivalence status is EXACT_ON_EVALUATED_ROWS only when identities are clean and the top hypothesis matched every evaluated row, and even
+  then it is a technical observation, not verified financial equivalence or Finance sign-off.
   The DEVELOPMENT-STATE lesson says snapshot `balance` rows are cumulative; this check settles whether RaaS AMOUNT is the same quantity.
 - **Equivalence:** direct AMOUNT vs `balance` mismatches, exact net difference, sign-inversion/zero patterns, UNITS vs `units1`/`units2`.
 - **Timing:** RaaS extraction (live only), parse, snapshot read, reconciliation. Synthetic 196k-row run: parse about 1.1 s, reconcile about 5 s.
+
+## Response contract and fields (verified TEST discovery)
+
+Envelope: DataSet (array), TotalRecordCount (integer), Key (string), Messages (array). The tool reads DataSet explicitly and reports contract issues.
+A response with Messages and no DataSet (for example CPM0014) stops the run with the codes and message text (exit 2). Twelve fields are expected
+(exact API names, truncated ones included): the six originals plus CONTRACTCOMMITMENTAMOUNT1, RECEIVEDPURCHASEORDERCOMMITMEN,
+EXPENSECOMMITMENTAMOUNT1, PURCHASEORDERCOMMITMENTAMOUNT1, PURCHASEREQUISITIONCOMMITMENTA, REVENUECOMMITMENTAMOUNT1. Three configured fields
+(Commitment Amount 1 Total, Expense Commitment Amount 1 Total, Travel and Expense Commitment Amount 1) cause database execution errors and
+must stay excluded; the report flags them if they ever appear. Enable Commitments stays disabled.
+
+## Commitments
+
+Per category: consistency across periods within each (ledger, account); non-zero counts; nulls. Values are account-level and repeat per period, so
+they are never summed across periods. The snapshot stores only commitment-like keys from its source values (query matches keys containing
+"commit", e.g. CommitmentTotal); categories compare to a snapshot key only on an exact normalised name match or an explicit -CommitmentMap, else
+reported as unavailable/ambiguous. Whether the six categories sum to the snapshot total is reported as an observation, never assumed. RaaS has no
+total-commitment counterpart while the three Total/Travel fields are excluded.
+
+## Payload
+
+Records wire bytes, decoded bytes, Content-Encoding, Content-Length and ratio (gzip/deflate decoded in the tool), so the Postman 50 MB observation
+can be explained. Operator-observed: 4.97 s, 1.45 MB displayed.
 
 ## Source drift vs interface difference
 
@@ -53,8 +82,6 @@ run. Differences in prior closed periods are more likely interface than drift.
 
 ## Limits
 
-- Envelope shape of the RaaS JSON was not available; the parser takes the first list of objects and the `TotalRecordCount` key. If the live
-  response differs, `parse_raas` reports the envelope keys.
 - RaaS and snapshot each cover 206,639 rows by count only until the tool runs; matching counts do not prove matching identities or amounts.
 - Single page (`pageSize=250000`); if the service ever returns more than that, the utility does not paginate, and the declared-total check will flag it.
 - Passing this reconciliation shows technical equivalence only. Finance reconciliation, sign conventions and acceptance remain open

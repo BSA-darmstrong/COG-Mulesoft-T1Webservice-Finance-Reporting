@@ -27,6 +27,10 @@ Power BI prototype, not production.
   (outstanding item 3 candidate; not an approved replacement). Details: [docs/raas-reconciliation.md](docs/raas-reconciliation.md).
 - Delivered: `tools/raas_reconcile.py` (stdlib only, read-only, Decimal-safe) and `tests/test_raas_reconcile.py` (14 offline tests, pass).
   Synthetic 196k-row end-to-end run about 6 s. The MuleSoft app, schema, snapshots and Power BI are untouched.
+- Increment 2 (baseline `fad5f62` retained): strict envelope contract (DataSet/TotalRecordCount/Key/Messages, CPM0014 handled), 12 exact field names,
+  commitment consistency/mapping checks (no cross-period sums, no assumed totals), payload/encoding capture, per-hypothesis residuals with
+  a non-verifying equivalence status, authentication isolated in `SessionCookieAuth` (temporary cookie; supported identity to be investigated
+  separately), and operator script `tools/Run-RaasReconciliation.ps1` (masked prompts, process-scoped secrets, ignored output folder).
 - **Not done:** the live comparison (no session cookie or DB login in the development session). Next step: operator runs the command in the doc,
   records the report there, and decides on the source-drift split (needs a fresh pipeline snapshot close to the RaaS call).
 - Unverified assumptions: RaaS envelope shape; PERIOD and ledger-name mapping (measured by the tool); AMOUNT semantics (tested by the tool).
