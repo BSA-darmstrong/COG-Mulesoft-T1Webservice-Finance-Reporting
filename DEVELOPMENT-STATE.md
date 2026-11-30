@@ -21,6 +21,16 @@ Power BI prototype, not production.
   calculations and Statutory Capital Works classification mappings. It refreshes without direct TechnologyOne authentication.
 - Observed TEST dashboard: Q1 YTD budget $1,146,927.00; actual $1,110,948.53; variance $35,978.47. **Not reconciled to Finance figures.**
 
+### RaaS reconciliation milestone (30 Nov 2026): utility delivered, live run PENDING
+
+- Operator discovery (TEST): custom RaaS `COGFinanceLedgerExtractionTest` returns 206,639 rows in about 3.1 s, same count as generation 3
+  (outstanding item 3 candidate; not an approved replacement). Details: [docs/raas-reconciliation.md](docs/raas-reconciliation.md).
+- Delivered: `tools/raas_reconcile.py` (stdlib only, read-only, Decimal-safe) and `tests/test_raas_reconcile.py` (14 offline tests, pass).
+  Synthetic 196k-row end-to-end run about 6 s. The MuleSoft app, schema, snapshots and Power BI are untouched.
+- **Not done:** the live comparison (no session cookie or DB login in the development session). Next step: operator runs the command in the doc,
+  records the report there, and decides on the source-drift split (needs a fresh pipeline snapshot close to the RaaS call).
+- Unverified assumptions: RaaS envelope shape; PERIOD and ledger-name mapping (measured by the tool); AMOUNT semantics (tested by the tool).
+
 ### Cursor-retention fix history (ledger flow)
 
 | Commit | Change | Live TEST outcome |
