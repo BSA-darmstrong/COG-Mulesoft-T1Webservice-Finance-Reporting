@@ -57,6 +57,11 @@ Power BI prototype, not production.
 - **Focused tests:** `tests.test_raas_reconcile` (54), `tests.test_raas_ingestion_postgres` (15), `tests.test_scaffold` (10), `local_runtime_raas` (7 behaviour tests incl. tampered trailer, plus the full-volume qualification).
 - **Remaining:** repeat/variation runs (not measured); live TEST: apply V004 (approval), confirm the service honours identity encoding, supervised run with `Measure-MuleProcess`; Finance FIN-09/10/11; supported integration identity; description semantics before any promotion.
 
+### DP monitoring (TEST) checkpoint (30 Nov 2026): migration and loader READY; NOT yet applied to chasm
+- `db/migrations/V005__dp_monitoring.sql` (admin-run, isolated schema `dp_monitoring`, roles `dp_monitoring_owner`/`dp_monitoring_writer`, SELECT on five `v_*` views to `powerbi_finance`), `tools/dp_monitoring/ingest_dp_jobs.py` (stdlib + psql 18), `tests/test_dp_monitoring_ingest.py`. Steps: [docs/dp-monitoring-deployment.md](docs/dp-monitoring-deployment.md).
+- Offline validation: FINISHED 3,198 rows (C 2,097 / F 1,100 / CA 1), OUTSTANDING 108 (S 98 all future-scheduled, I 10); JOBNBR unique, DPJOBRID non-unique, no time-quality flags. Inferred references 17:37:44 / 17:46:45 (Perth, assumed).
+- Open: administrator applies V005 + password + pg_hba; live load, row-count reconciliation and view queries not yet run; Power BI grant verification pending. No Finance object touched.
+
 ### Cursor-retention fix history (ledger flow)
 
 | Commit | Change | Live TEST outcome |
