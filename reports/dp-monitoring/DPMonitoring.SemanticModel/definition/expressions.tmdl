@@ -1,3 +1,10 @@
 expression ServerName = "chasm:5433" meta [IsParameterQuery = true, IsParameterQueryRequired = true, Type = "Text"]
+	lineageTag: 91a2739f-c445-41e3-a907-9c5c31c1c42a
+
+	annotation PBI_ResultType = Text
 
 expression DatabaseName = "finance_reporting" meta [IsParameterQuery = true, IsParameterQueryRequired = true, Type = "Text"]
+	lineageTag: b4835998-d0ec-4672-b2a6-d033c18923f3
+
+	annotation PBI_ResultType = Text
+

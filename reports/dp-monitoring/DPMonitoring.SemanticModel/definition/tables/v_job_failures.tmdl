@@ -1,121 +1,145 @@
 table v_job_failures
+	lineageTag: 3bc51acc-e1ad-4c61-8863-aaf8a91ded06
 
 	measure 'F Failures' = CALCULATE(COUNTROWS(v_job_failures), v_job_failures[failure_category] = "FAILED")
 		formatString: #,0
+		lineageTag: 0b331868-103e-4d75-9704-ad8c3be1d3d8
 
 	measure 'CA Count' = CALCULATE(COUNTROWS(v_job_failures), v_job_failures[failure_category] = "CANCELLED_CA")
 		formatString: #,0
+		lineageTag: 7e8cc45e-3052-45ec-9729-8eab547f7eeb
 
 	measure 'Avg Failed Runtime (s)' = CALCULATE(AVERAGE(v_job_failures[execution_duration_seconds]), v_job_failures[failure_category] = "FAILED")
 		formatString: #,0.0
+		lineageTag: 1d3077ad-5acc-4cd9-ae3f-7919c64478ec
 
 	column data_label
 		dataType: string
+		lineageTag: 5420fa38-30ff-4cfe-966d-46614a4dd270
 		summarizeBy: none
 		sourceColumn: data_label
 
 	column source_environment
 		dataType: string
+		lineageTag: 107f3662-5978-4363-8b77-4b24964e20a4
 		summarizeBy: none
 		sourceColumn: source_environment
 
 	column imported_at
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: f49de7d7-0872-4c2e-aa3e-8c6f04e8c5f0
 		summarizeBy: none
 		sourceColumn: imported_at
 
 	column snapshot_reference_time
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: 3a090987-867a-4b05-95a1-80ede88f5ff7
 		summarizeBy: none
 		sourceColumn: snapshot_reference_time
 
 	column snapshot_reference_basis
 		dataType: string
+		lineageTag: e3cb52c9-0de6-4ea7-aea6-f727c29dc518
 		summarizeBy: none
 		sourceColumn: snapshot_reference_basis
 
 	column failure_category
 		dataType: string
+		lineageTag: 585dd1a9-9ef2-4bcd-8e31-f21fafc170eb
 		summarizeBy: none
 		sourceColumn: failure_category
 
 	column job_nbr
 		dataType: int64
 		formatString: 0
+		lineageTag: 9076c31f-9cb5-4efd-8436-c1372d6804cf
 		summarizeBy: none
 		sourceColumn: job_nbr
 
 	column job_status_code
 		dataType: string
+		lineageTag: d5a0590f-d0aa-4232-85ca-97bffe33350b
 		summarizeBy: none
 		sourceColumn: job_status_code
 
 	column job_description
 		dataType: string
+		lineageTag: a5961a27-5605-46e4-b96f-0caf2ce84e84
 		summarizeBy: none
 		sourceColumn: job_description
 
 	column job_type
 		dataType: string
+		lineageTag: 6b7f3322-8a7c-482e-b547-584d2d4609bc
 		summarizeBy: none
 		sourceColumn: job_type
 
 	column queue_name
 		dataType: string
+		lineageTag: 3ec168b6-27f2-4ca0-9fde-2f9e0c87ec17
 		summarizeBy: none
 		sourceColumn: queue_name
 
 	column server_name
 		dataType: string
+		lineageTag: ee77630f-6384-4379-9869-a890299172d4
 		summarizeBy: none
 		sourceColumn: server_name
 
 	column priority_level
 		dataType: string
+		lineageTag: 9977ff25-dbb9-4fad-888f-ae38d5d1a59b
 		summarizeBy: none
 		sourceColumn: priority_level
 
 	column run_count
 		dataType: int64
 		formatString: 0
+		lineageTag: 1950a22c-5574-4f12-a1cb-da7fd2e8a306
 		summarizeBy: none
 		sourceColumn: run_count
 
 	column created_ts
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: 04dc7920-de0c-4d03-ab95-4e25bc565be4
 		summarizeBy: none
 		sourceColumn: created_ts
 
 	column delay_start_ts
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: a66140d0-6ad5-43a4-8339-24e5bfa25156
 		summarizeBy: none
 		sourceColumn: delay_start_ts
 
 	column start_ts
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: 9ef300f0-73bd-4384-a7d3-1b00ee4171f7
 		summarizeBy: none
 		sourceColumn: start_ts
 
 	column end_ts
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: f99f4ef0-5ce3-426a-86dc-a66fbb48b769
 		summarizeBy: none
 		sourceColumn: end_ts
 
 	column execution_duration_seconds
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 09571589-4db0-4507-a136-570f5a6777fa
 		summarizeBy: none
 		sourceColumn: execution_duration_seconds
 
 	column scheduled_start_delay_seconds
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 87e133a5-cd68-4b83-8d6c-e986973b83cd
 		summarizeBy: none
 		sourceColumn: scheduled_start_delay_seconds
 
@@ -131,3 +155,4 @@ table v_job_failures
 				    Labelled = Table.ReplaceValue(Times, null, "(not recorded)", Replacer.ReplaceValue, {"server_name"})
 				in
 				    Labelled
+

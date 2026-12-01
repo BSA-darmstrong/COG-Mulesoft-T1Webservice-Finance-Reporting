@@ -1,121 +1,146 @@
 table v_queue_performance
+	lineageTag: 1f7eeb4d-5105-4a7a-b6c7-3dbefa1ed31d
 
 	measure 'Queue Jobs (Finished)' = CALCULATE(SUM(v_queue_performance[job_count]), v_queue_performance[snapshot_kind] = "FINISHED")
 		formatString: #,0
+		lineageTag: 63208327-fdc7-4093-9f33-51e05fdf226b
 
 	measure 'Queue Failed (F)' = CALCULATE(SUM(v_queue_performance[failed_count]), v_queue_performance[snapshot_kind] = "FINISHED")
 		formatString: #,0
+		lineageTag: 8a50e943-00db-40b7-810c-cd8ce1f6b13d
 
 	measure 'Queue Avg Runtime (s)' = CALCULATE(MAX(v_queue_performance[avg_duration_seconds]), v_queue_performance[snapshot_kind] = "FINISHED")
 		formatString: #,0.0
+		lineageTag: 6947a272-9237-4ea9-978f-e411cd290a57
 
 	measure 'Queue P95 Runtime (s)' = CALCULATE(MAX(v_queue_performance[p95_duration_seconds]), v_queue_performance[snapshot_kind] = "FINISHED")
 		formatString: #,0.0
+		lineageTag: a5983ad6-4afb-440b-b724-98107a7f8d82
 
 	measure 'Queue Avg Start Delay (s)' = CALCULATE(MAX(v_queue_performance[avg_start_delay_seconds]), v_queue_performance[snapshot_kind] = "FINISHED")
 		formatString: #,0.0
+		lineageTag: 0915ec6d-6096-43c8-b6a6-429009c7ffb3
 
 	measure 'Queue Outstanding' = CALCULATE(SUM(v_queue_performance[outstanding_count]), v_queue_performance[snapshot_kind] = "OUTSTANDING")
 		formatString: #,0
+		lineageTag: 0b96eec6-132b-4d13-ba06-62782781b488
 
 	column snapshot_kind
 		dataType: string
+		lineageTag: ed8ca888-b2a0-4632-91bd-6531e64ec1a8
 		summarizeBy: none
 		sourceColumn: snapshot_kind
 
 	column data_label
 		dataType: string
+		lineageTag: 820e65eb-1e2f-462b-b9e9-dc8f79a4f14c
 		summarizeBy: none
 		sourceColumn: data_label
 
 	column source_environment
 		dataType: string
+		lineageTag: 1150a3ad-aaa6-4380-b407-f8e294390197
 		summarizeBy: none
 		sourceColumn: source_environment
 
 	column imported_at
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: 3149abff-d783-4eba-8645-4c567097d488
 		summarizeBy: none
 		sourceColumn: imported_at
 
 	column snapshot_reference_time
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: 7b2bae3a-02d1-4bf4-8f37-2bbb5409ec6d
 		summarizeBy: none
 		sourceColumn: snapshot_reference_time
 
 	column snapshot_reference_basis
 		dataType: string
+		lineageTag: 0b0eb3d9-7fe7-4b53-94c2-66266dcc1f0d
 		summarizeBy: none
 		sourceColumn: snapshot_reference_basis
 
 	column assign_to_type
 		dataType: string
+		lineageTag: b1b60996-f0f2-4718-a9cb-6f8ca9bb1a1d
 		summarizeBy: none
 		sourceColumn: assign_to_type
 
 	column queue_name
 		dataType: string
+		lineageTag: 9d596a48-80cf-444a-9b6c-0b0d132edfd3
 		summarizeBy: none
 		sourceColumn: queue_name
 
 	column job_type
 		dataType: string
+		lineageTag: 025d5d0d-e4ce-47ad-bc1d-ef4b08d16015
 		summarizeBy: none
 		sourceColumn: job_type
 
 	column job_count
 		dataType: int64
 		formatString: 0
+		lineageTag: 7440e735-f707-4015-ada7-eb140ef79c66
 		summarizeBy: none
 		sourceColumn: job_count
 
 	column completed_count
 		dataType: int64
 		formatString: 0
+		lineageTag: abdd1d9e-2dae-453b-ac72-1c77703b354a
 		summarizeBy: none
 		sourceColumn: completed_count
 
 	column failed_count
 		dataType: int64
 		formatString: 0
+		lineageTag: 457ebdb5-7968-460c-9cf4-8f53dab23092
 		summarizeBy: none
 		sourceColumn: failed_count
 
 	column outstanding_count
 		dataType: int64
 		formatString: 0
+		lineageTag: 705bea72-e13f-4d57-b90b-e3ffa9e9b36b
 		summarizeBy: none
 		sourceColumn: outstanding_count
 
 	column server_unassigned_count
 		dataType: int64
 		formatString: 0
+		lineageTag: ee703d62-ca5b-45c7-998c-67824cecf92b
 		summarizeBy: none
 		sourceColumn: server_unassigned_count
 
 	column avg_duration_seconds
 		dataType: double
 		formatString: #,0.0
+		lineageTag: e01778eb-584c-430b-8202-d425de3c2683
 		summarizeBy: none
 		sourceColumn: avg_duration_seconds
 
 	column p95_duration_seconds
 		dataType: double
 		formatString: #,0.0
+		lineageTag: ab203106-bc02-427a-9db0-88f5225ff8e1
 		summarizeBy: none
 		sourceColumn: p95_duration_seconds
 
 	column avg_start_delay_seconds
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 1efddc20-7996-4bac-9d7a-2f63326b2463
 		summarizeBy: none
 		sourceColumn: avg_start_delay_seconds
 
 	column max_start_delay_seconds
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 7f00b419-4d33-406a-9ee5-b3f559c34e63
 		summarizeBy: none
 		sourceColumn: max_start_delay_seconds
 
@@ -130,3 +155,4 @@ table v_queue_performance
 				    Times = Table.TransformColumns(Typed, {{"imported_at", each DateTime.From(DateTimeZone.RemoveZone(DateTimeZone.SwitchZone(DateTimeZone.From(_), 8))), type datetime}, {"snapshot_reference_time", each DateTime.From(_), type datetime}})
 				in
 				    Times
+

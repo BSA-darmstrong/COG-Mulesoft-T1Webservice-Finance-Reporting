@@ -1,0 +1,11 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/gitIntegration/platformProperties/2.0.0/schema.json",
+  "metadata": {
+    "type": "Report",
+    "displayName": "DPMonitoring"
+  },
+  "config": {
+    "version": "2.0",
+    "logicalId": "26c65e2e-1b7d-49d9-bee8-e7dfa2cbf6c2"
+  }
+}

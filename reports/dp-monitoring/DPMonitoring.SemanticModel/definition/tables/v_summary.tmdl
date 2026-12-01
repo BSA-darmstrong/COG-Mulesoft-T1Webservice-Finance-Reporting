@@ -1,181 +1,221 @@
 table v_summary
+	lineageTag: beb8e13d-06c9-4286-8bf2-e89e63ad2ba8
 
 	measure 'Finished Jobs' = CALCULATE(SUM(v_summary[job_count]), v_summary[snapshot_kind] = "FINISHED")
 		formatString: #,0
+		lineageTag: 26f00629-ad6c-4223-9007-451c1f417e43
 
 	measure 'Successful Jobs (C)' = CALCULATE(SUM(v_summary[completed_count]), v_summary[snapshot_kind] = "FINISHED")
 		formatString: #,0
+		lineageTag: a27d36be-1603-4ce5-856e-97ff1a4ad3dc
 
 	measure 'Confirmed Failures (F)' = CALCULATE(SUM(v_summary[failed_count]), v_summary[snapshot_kind] = "FINISHED")
 		formatString: #,0
+		lineageTag: 3be24e5d-ecc6-4948-8a2a-61670059e690
 
 	measure 'CA Jobs (reported separately)' = CALCULATE(SUM(v_summary[cancelled_ca_count]), v_summary[snapshot_kind] = "FINISHED")
 		formatString: #,0
+		lineageTag: 5a44282e-dcba-4e8f-bfaa-5016322f4ab6
 
 	measure 'Success Rate' = DIVIDE([Successful Jobs (C)], [Successful Jobs (C)] + [Confirmed Failures (F)])
 		formatString: 0.0%
+		lineageTag: db3e2396-376d-4a6f-b1d7-e44371c76306
 
 	measure 'Avg Runtime (s)' = CALCULATE(MAX(v_summary[avg_duration_seconds]), v_summary[snapshot_kind] = "FINISHED")
 		formatString: #,0.0
+		lineageTag: 0a58b307-9941-4cd5-a22d-f0256b1d7191
 
 	measure 'P95 Runtime (s)' = CALCULATE(MAX(v_summary[p95_duration_seconds]), v_summary[snapshot_kind] = "FINISHED")
 		formatString: #,0.0
+		lineageTag: 4563f2f7-bceb-4843-92dc-5ad0199dc07d
 
 	measure 'Avg Start Delay (s)' = CALCULATE(MAX(v_summary[avg_start_delay_seconds]), v_summary[snapshot_kind] = "FINISHED")
 		formatString: #,0.0
+		lineageTag: 43ba14dd-7806-4739-8ba6-67bda57db451
 
 	measure 'Outstanding Jobs' = CALCULATE(SUM(v_summary[job_count]), v_summary[snapshot_kind] = "OUTSTANDING")
 		formatString: #,0
+		lineageTag: 499ddc3f-2dce-4c32-98ea-df3902c66fff
 
 	measure 'Future Scheduled Jobs' = CALCULATE(SUM(v_summary[future_scheduled_count]), v_summary[snapshot_kind] = "OUTSTANDING")
 		formatString: #,0
+		lineageTag: 0932ee79-ea0b-439d-ae81-a410e5f11102
 
 	measure 'Candidate Stale Jobs' = CALCULATE(SUM(v_summary[overdue_submitted_count]), v_summary[snapshot_kind] = "OUTSTANDING")
 		formatString: #,0
+		lineageTag: cdb0d78b-0ec2-4586-8ba4-461e0b79296c
 
 	measure 'Finished Snapshot Reference' = CALCULATE(MAX(v_summary[snapshot_reference_time]), v_summary[snapshot_kind] = "FINISHED")
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: ad6cba7d-4bb8-4329-8f92-5695ee5c7ee2
 
 	measure 'Outstanding Snapshot Reference' = CALCULATE(MAX(v_summary[snapshot_reference_time]), v_summary[snapshot_kind] = "OUTSTANDING")
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: 801d546c-6100-429d-8d30-615df667aed2
 
 	measure 'Finished Reference Basis' = IF(CALCULATE(SELECTEDVALUE(v_summary[snapshot_reference_basis]), v_summary[snapshot_kind] = "FINISHED") = "INFERRED_MAX_OBSERVED_ACTIVITY_TIME", "INFERRED from latest activity, not actual capture time", "operator-supplied capture time")
+		lineageTag: 1a1f5f14-857c-4fff-8408-fa314fe163b7
 
 	measure 'Outstanding Reference Basis' = IF(CALCULATE(SELECTEDVALUE(v_summary[snapshot_reference_basis]), v_summary[snapshot_kind] = "OUTSTANDING") = "INFERRED_MAX_OBSERVED_ACTIVITY_TIME", "INFERRED from latest activity, not actual capture time", "operator-supplied capture time")
+		lineageTag: a1063f20-4b5a-4486-a050-531f578194fb
 
 	measure 'Data Banner' = "TEST DATA | Source: " & SELECTEDVALUE(v_summary[source_environment], "n/a") & " | Finished snapshot reference: " & FORMAT([Finished Snapshot Reference], "yyyy-mm-dd hh:nn:ss") & " [" & [Finished Reference Basis] & "]" & " | Outstanding snapshot reference: " & FORMAT([Outstanding Snapshot Reference], "yyyy-mm-dd hh:nn:ss") & " [" & [Outstanding Reference Basis] & "]" & " | Times: Australia/Perth local (assumed) | Imported: " & FORMAT(CALCULATE(MAX(v_summary[imported_at]), v_summary[snapshot_kind] = "FINISHED"), "yyyy-mm-dd hh:nn") & " | Age at query/refresh (outstanding): " & FORMAT(CALCULATE(MAX(v_summary[snapshot_age_minutes]), v_summary[snapshot_kind] = "OUTSTANDING"), "#,0") & " min"
+		lineageTag: d3b0f77d-fe63-4a32-904e-d0c3484d1265
 
 	column snapshot_kind
 		dataType: string
+		lineageTag: e6609abb-a5c6-4475-b1cd-878da30ebc4f
 		summarizeBy: none
 		sourceColumn: snapshot_kind
 
 	column data_label
 		dataType: string
+		lineageTag: 92ef18fc-6d3f-4f52-aca7-4b19d21932ed
 		summarizeBy: none
 		sourceColumn: data_label
 
 	column source_environment
 		dataType: string
+		lineageTag: 4b35304f-51f7-40bd-a2f7-107b4d42b18e
 		summarizeBy: none
 		sourceColumn: source_environment
 
 	column imported_at
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: b0343b54-fae8-494d-9a44-114b1cd99687
 		summarizeBy: none
 		sourceColumn: imported_at
 
 	column snapshot_reference_time
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: 9e5b267b-766f-4876-953c-4b6264fe6f38
 		summarizeBy: none
 		sourceColumn: snapshot_reference_time
 
 	column snapshot_reference_basis
 		dataType: string
+		lineageTag: b5869b58-4749-44d0-99a5-f92263552399
 		summarizeBy: none
 		sourceColumn: snapshot_reference_basis
 
 	column snapshot_age_minutes
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 772d521d-617d-4664-80f8-de9976751f1d
 		summarizeBy: none
 		sourceColumn: snapshot_age_minutes
 
 	column job_count
 		dataType: int64
 		formatString: 0
+		lineageTag: a60d9d25-b3aa-448d-bd07-c9a1030481d6
 		summarizeBy: none
 		sourceColumn: job_count
 
 	column completed_count
 		dataType: int64
 		formatString: 0
+		lineageTag: 9efdf9be-5ad6-45e1-b287-3392f7080907
 		summarizeBy: none
 		sourceColumn: completed_count
 
 	column failed_count
 		dataType: int64
 		formatString: 0
+		lineageTag: e28f0df1-f1c5-4b22-b0ec-75a5f2d09e37
 		summarizeBy: none
 		sourceColumn: failed_count
 
 	column cancelled_ca_count
 		dataType: int64
 		formatString: 0
+		lineageTag: 28f3fcc5-317b-45cc-b15b-2c8a5e59cab5
 		summarizeBy: none
 		sourceColumn: cancelled_ca_count
 
 	column unmapped_status_count
 		dataType: int64
 		formatString: 0
+		lineageTag: c2f0aa7d-2b0f-4c2e-832d-80bd123c396a
 		summarizeBy: none
 		sourceColumn: unmapped_status_count
 
 	column outstanding_i_count
 		dataType: int64
 		formatString: 0
+		lineageTag: 4757a871-f71d-4b02-951e-f9862d425415
 		summarizeBy: none
 		sourceColumn: outstanding_i_count
 
 	column outstanding_s_count
 		dataType: int64
 		formatString: 0
+		lineageTag: fd878509-e575-4379-829e-11473d7cdd40
 		summarizeBy: none
 		sourceColumn: outstanding_s_count
 
 	column future_scheduled_count
 		dataType: int64
 		formatString: 0
+		lineageTag: 6471a601-b006-4fa8-a8a5-15218d3ccfb7
 		summarizeBy: none
 		sourceColumn: future_scheduled_count
 
 	column overdue_submitted_count
 		dataType: int64
 		formatString: 0
+		lineageTag: 019832d3-5cea-46ce-85fa-093ac229a024
 		summarizeBy: none
 		sourceColumn: overdue_submitted_count
 
 	column failure_rate_pct
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 1bcc952b-da5e-4bdf-885c-66569842c7f2
 		summarizeBy: none
 		sourceColumn: failure_rate_pct
 
 	column avg_duration_seconds
 		dataType: double
 		formatString: #,0.0
+		lineageTag: b97bc824-3e02-4d97-ae15-80c54bac2866
 		summarizeBy: none
 		sourceColumn: avg_duration_seconds
 
 	column p95_duration_seconds
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 6317eb04-d1a2-4a49-a335-31c2aacc40df
 		summarizeBy: none
 		sourceColumn: p95_duration_seconds
 
 	column avg_start_delay_seconds
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 6fab3a12-9e88-4606-96a8-24264f9bbd0e
 		summarizeBy: none
 		sourceColumn: avg_start_delay_seconds
 
 	column server_unassigned_count
 		dataType: int64
 		formatString: 0
+		lineageTag: d7e91194-c919-4572-ba6d-9cf429821e30
 		summarizeBy: none
 		sourceColumn: server_unassigned_count
 
 	column first_created_ts
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: f5ac9804-2a31-44be-b29d-27ba38c5e0db
 		summarizeBy: none
 		sourceColumn: first_created_ts
 
 	column last_created_ts
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: e9277988-6e0a-4b40-a50a-db5bf02c3037
 		summarizeBy: none
 		sourceColumn: last_created_ts
 
@@ -190,3 +230,4 @@ table v_summary
 				    Times = Table.TransformColumns(Typed, {{"imported_at", each DateTime.From(DateTimeZone.RemoveZone(DateTimeZone.SwitchZone(DateTimeZone.From(_), 8))), type datetime}, {"snapshot_reference_time", each DateTime.From(_), type datetime}, {"first_created_ts", each DateTime.From(_), type datetime}, {"last_created_ts", each DateTime.From(_), type datetime}})
 				in
 				    Times
+

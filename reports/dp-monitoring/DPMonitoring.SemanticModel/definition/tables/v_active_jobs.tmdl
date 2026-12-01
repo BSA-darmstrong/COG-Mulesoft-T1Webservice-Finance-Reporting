@@ -1,143 +1,173 @@
 table v_active_jobs
+	lineageTag: 62ef8a72-d316-4e6f-8365-1de74f244664
 
 	measure 'Active Jobs' = COUNTROWS(v_active_jobs)
 		formatString: #,0
+		lineageTag: 89a12181-9f02-4469-9445-967bb1b95fb8
 
 	measure 'Submitted (S)' = CALCULATE(COUNTROWS(v_active_jobs), v_active_jobs[job_status_code] = "S")
 		formatString: #,0
+		lineageTag: 57e404a4-36df-4bbe-89e3-ac40d97c28cf
 
 	measure 'In Progress (I)' = CALCULATE(COUNTROWS(v_active_jobs), v_active_jobs[job_status_code] = "I")
 		formatString: #,0
+		lineageTag: 26c04f6b-546c-4453-9d51-61cf37db7065
 
 	measure 'Future Scheduled' = CALCULATE(COUNTROWS(v_active_jobs), v_active_jobs[schedule_state] = "FUTURE_SCHEDULED")
 		formatString: #,0
+		lineageTag: ce531d95-7f8d-4f27-8868-f41e8071f84b
 
 	measure 'Candidate Stale (overdue submitted)' = CALCULATE(COUNTROWS(v_active_jobs), v_active_jobs[schedule_state] = "OVERDUE_SUBMITTED")
 		formatString: #,0
+		lineageTag: 71fe012f-2662-415a-bcf6-ecd38fb552d9
 
 	measure 'Max Overdue (min)' = MAX(v_active_jobs[overdue_minutes])
 		formatString: #,0.0
+		lineageTag: 2b496f9a-51c2-4132-b11f-26c583d2d892
 
 	measure 'Longest Elapsed Run (min)' = MAX(v_active_jobs[Elapsed Since Start (min)])
 		formatString: #,0.0
+		lineageTag: 4640b60e-ae0c-489d-8996-7a9386c8fe14
 
 	column data_label
 		dataType: string
+		lineageTag: f021f1ce-2a84-4f7d-8f16-e6d7b5fec759
 		summarizeBy: none
 		sourceColumn: data_label
 
 	column source_environment
 		dataType: string
+		lineageTag: cd5db0d2-430c-4736-9872-48264d158f92
 		summarizeBy: none
 		sourceColumn: source_environment
 
 	column imported_at
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: 307fee5e-410c-47c8-ac84-fb59625dfe5c
 		summarizeBy: none
 		sourceColumn: imported_at
 
 	column snapshot_reference_time
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: 3ab319bb-2649-4d54-83e1-b401f960ae16
 		summarizeBy: none
 		sourceColumn: snapshot_reference_time
 
 	column snapshot_reference_basis
 		dataType: string
+		lineageTag: 60f10bb6-051b-4d16-bed1-bd95244e7e09
 		summarizeBy: none
 		sourceColumn: snapshot_reference_basis
 
 	column snapshot_age_minutes
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 7f2375a4-e3fa-4591-8196-b3364551c177
 		summarizeBy: none
 		sourceColumn: snapshot_age_minutes
 
 	column job_nbr
 		dataType: int64
 		formatString: 0
+		lineageTag: 735ced55-0276-41f1-82c3-f5145ed57acb
 		summarizeBy: none
 		sourceColumn: job_nbr
 
 	column job_status_code
 		dataType: string
+		lineageTag: 9e643cb4-fc8f-47e0-a1e6-444b134cd9ee
 		summarizeBy: none
 		sourceColumn: job_status_code
 
 	column status_label
 		dataType: string
+		lineageTag: 8af940fc-f726-4fcd-99ac-2ce0b2c9fc47
 		summarizeBy: none
 		sourceColumn: status_label
 
 	column job_description
 		dataType: string
+		lineageTag: b81fb037-c270-468b-9a92-2bd2f6e44205
 		summarizeBy: none
 		sourceColumn: job_description
 
 	column job_type
 		dataType: string
+		lineageTag: 9d16b0e3-83db-403e-93de-5d9ee317dd8b
 		summarizeBy: none
 		sourceColumn: job_type
 
 	column queue_name
 		dataType: string
+		lineageTag: efa60cfc-61c9-4521-90ae-4765c7b888ae
 		summarizeBy: none
 		sourceColumn: queue_name
 
 	column server_name
 		dataType: string
+		lineageTag: ffae1359-9f01-4c43-8125-300e2f53b6d3
 		summarizeBy: none
 		sourceColumn: server_name
 
 	column priority_level
 		dataType: string
+		lineageTag: 4ab5fa97-a2b2-40b9-a460-3c97003c6528
 		summarizeBy: none
 		sourceColumn: priority_level
 
 	column hold_ind
 		dataType: string
+		lineageTag: aa607dfc-b096-4450-befb-3f348ef7ae58
 		summarizeBy: none
 		sourceColumn: hold_ind
 
 	column created_ts
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: d8343f69-f32c-405b-90a2-0519b36d6919
 		summarizeBy: none
 		sourceColumn: created_ts
 
 	column delay_start_ts
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: c01634da-31a0-45a5-a915-c3d424175601
 		summarizeBy: none
 		sourceColumn: delay_start_ts
 
 	column start_ts
 		dataType: dateTime
 		formatString: yyyy-mm-dd hh:nn:ss
+		lineageTag: 2aa3cb45-2854-49ba-b11a-8c129e6b7958
 		summarizeBy: none
 		sourceColumn: start_ts
 
 	column schedule_state
 		dataType: string
+		lineageTag: f49463ad-c3a2-4b14-b53a-b7bb8b45e258
 		summarizeBy: none
 		sourceColumn: schedule_state
 
 	column overdue_minutes
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 3f630109-756f-4616-9eb9-335cd06c3c63
 		summarizeBy: none
 		sourceColumn: overdue_minutes
 
 	column age_minutes_at_snapshot
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 3ad32f25-946a-41f9-b000-051ceefd6a21
 		summarizeBy: none
 		sourceColumn: age_minutes_at_snapshot
 
 	column 'Elapsed Since Start (min)' = IF(ISBLANK(v_active_jobs[start_ts]), BLANK(), DATEDIFF(v_active_jobs[start_ts], v_active_jobs[snapshot_reference_time], SECOND) / 60)
 		dataType: double
 		formatString: #,0.0
+		lineageTag: 7baf6ae4-a87c-42bb-8d85-4437df34c233
 		summarizeBy: none
 
 	partition v_active_jobs = m
@@ -152,3 +182,4 @@ table v_active_jobs
 				    Labelled = Table.ReplaceValue(Times, null, "(not recorded)", Replacer.ReplaceValue, {"server_name"})
 				in
 				    Labelled
+

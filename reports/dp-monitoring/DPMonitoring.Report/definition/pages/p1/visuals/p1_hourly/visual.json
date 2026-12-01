@@ -1,5 +1,5 @@
 {
-  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.0.0/schema.json",
+  "$schema": "https://developer.microsoft.com/json-schemas/fabric/item/report/definition/visualContainer/2.15.0/schema.json",
   "name": "p1_hourly",
   "position": {
     "x": 16,
@@ -11,7 +11,6 @@
   },
   "visual": {
     "visualType": "lineClusteredColumnComboChart",
-    "drillFilterOtherVisuals": true,
     "query": {
       "queryState": {
         "Category": {
@@ -28,7 +27,8 @@
                 }
               },
               "queryRef": "v_hourly_throughput.hour_label",
-              "nativeQueryRef": "hour_label"
+              "nativeQueryRef": "hour_label",
+              "active": true
             }
           ]
         },
@@ -123,6 +123,67 @@
           }
         }
       ]
-    }
+    },
+    "drillFilterOtherVisuals": true
+  },
+  "filterConfig": {
+    "filters": [
+      {
+        "name": "ea474a3a4693e2872238",
+        "field": {
+          "Column": {
+            "Expression": {
+              "SourceRef": {
+                "Entity": "v_hourly_throughput"
+              }
+            },
+            "Property": "hour_label"
+          }
+        },
+        "type": "Categorical"
+      },
+      {
+        "name": "365aacd94efbc2a8e617",
+        "field": {
+          "Measure": {
+            "Expression": {
+              "SourceRef": {
+                "Entity": "v_hourly_throughput"
+              }
+            },
+            "Property": "Hourly Successful (C)"
+          }
+        },
+        "type": "Advanced"
+      },
+      {
+        "name": "ef837bfbefb5342bfad1",
+        "field": {
+          "Measure": {
+            "Expression": {
+              "SourceRef": {
+                "Entity": "v_hourly_throughput"
+              }
+            },
+            "Property": "Hourly Failed (F)"
+          }
+        },
+        "type": "Advanced"
+      },
+      {
+        "name": "c9affe00d408f4416a71",
+        "field": {
+          "Measure": {
+            "Expression": {
+              "SourceRef": {
+                "Entity": "v_hourly_throughput"
+              }
+            },
+            "Property": "Hourly Avg Runtime (s)"
+          }
+        },
+        "type": "Advanced"
+      }
+    ]
   }
 }

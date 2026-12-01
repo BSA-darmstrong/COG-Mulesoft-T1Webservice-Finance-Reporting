@@ -3,6 +3,13 @@ model Model
 	defaultPowerBIDataSourceVersion: powerBI_V3
 	discourageImplicitMeasures
 	sourceQueryCulture: en-AU
+	dataAccessOptions
+		legacyRedirects
+		returnErrorValuesAsNull
+
+annotation PBI_QueryOrder = ["v_summary","v_hourly_throughput","v_queue_performance","v_job_failures","v_active_jobs","ServerName","DatabaseName"]
+
+annotation PBI_ProTooling = ["DevMode"]
 
 ref table v_summary
 ref table v_hourly_throughput
@@ -10,5 +17,3 @@ ref table v_queue_performance
 ref table v_job_failures
 ref table v_active_jobs
 
-ref expression ServerName
-ref expression DatabaseName
